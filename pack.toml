@@ -1,0 +1,8 @@
+# As origens e a saída são relativas a este manifesto.
+level = 15
+output = "target/core.bin"
+cores_dir = "runtime/cores"
+
+[[dirs]]
+src = "runtime/system"
+dst = "system"
