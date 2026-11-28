@@ -355,7 +355,7 @@ unsafe extern "C" fn cb_environment(cmd: c_uint, data: *mut c_void) -> bool {
             true
         }
         GET_LANGUAGE => {
-            *(data as *mut c_uint) = LANGUAGE_PORTUGUESE_BRAZIL;
+            *(data as *mut c_uint) = crate::i18n::current().libretro_id();
             true
         }
         SET_PIXEL_FORMAT => {

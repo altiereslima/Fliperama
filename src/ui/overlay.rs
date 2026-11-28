@@ -1,5 +1,6 @@
 //! Menu durante o jogo (botão Guide/Home, Select+Start ou Esc).
 
+use crate::i18n::{text as localized, tr};
 use super::library::Images;
 use super::theme::*;
 use super::widgets::*;
@@ -44,7 +45,7 @@ pub struct Overlay {
     opt_sel: usize,
     ctl_sel: usize,
     ctl_keyboard: bool,
-    /// Instante em que a captura de uma nova atribuição começou.
+    /// Instante de início da captura de uma nova atribuição.
     ctl_capture: Option<Instant>,
     ctl_prev: u16,
     /// Os analógicos voltaram ao centro depois de começar a troca.
@@ -180,13 +181,13 @@ impl Overlay {
                                     let d = if dir == 0 { 1 } else { dir };
                                     let next = ((cur as i32 + d).rem_euclid(n as i32)) as u32;
                                     if s.rt.disk_select(next) {
-                                        toast(&format!("Disco {} inserido", next + 1));
+                                        toast(&localized("Disco {} inserido", &[&(next + 1)]));
                                     }
                                 }
                             }
                             Item::Reset if *nav == Nav::Accept => {
                                 s.rt.reset();
-                                toast("Jogo reiniciado");
+                                toast(tr("Jogo reiniciado"));
                                 close = true;
                             }
                             Item::Exit if *nav == Nav::Accept => self.confirm_exit = true,
@@ -214,23 +215,23 @@ impl Overlay {
                                                 save_png(&thumb, w, h, px);
                                             }
                                             images.cache.remove(&thumb);
-                                            toast(&format!("Estado salvo no slot {}", self.slot + 1));
+                                            toast(&localized("Estado salvo no slot {}", &[&(self.slot + 1)]));
                                             close = true;
                                         } else {
-                                            toast("Não foi possível gravar o estado");
+                                            toast(tr("Não foi possível gravar o estado"));
                                         }
                                     }
-                                    None => toast("Este jogo não permite salvar estado"),
+                                    None => toast(tr("Este jogo não permite salvar estado")),
                                 }
                             } else if let Ok(data) = std::fs::read(&path) {
                                 if s.rt.unserialize(&data) {
-                                    toast(&format!("Estado do slot {} carregado", self.slot + 1));
+                                    toast(&localized("Estado do slot {} carregado", &[&(self.slot + 1)]));
                                     close = true;
                                 } else {
-                                    toast("Não foi possível carregar o estado");
+                                    toast(tr("Não foi possível carregar o estado"));
                                 }
                             } else {
-                                toast("Slot vazio");
+                                toast(tr("Slot vazio"));
                             }
                         }
                         _ => {}
@@ -296,7 +297,7 @@ impl Overlay {
                                     self.ctl_capture = Some(Instant::now());
                                     self.ctl_stick_armed = input.sticks().iter().all(|v| v.abs() < 0.3);
                                 } else {
-                                    toast("Conecte um controle para trocar os botões");
+                                    toast(tr("Conecte um controle para trocar os botões"));
                                 }
                             }
                             Nav::Start if lay.has_keyboard() => self.ctl_keyboard = true,
@@ -307,7 +308,7 @@ impl Overlay {
                                     cfg.set_remap(&sysid, &s.remap);
                                     cfg.set_stick_remap(&sysid, &s.stick_remap);
                                     out.push(Action::SaveConfig);
-                                    toast("Botões de volta ao padrão");
+                                    toast(tr("Botões de volta ao padrão"));
                                 }
                             }
                             Nav::Back => self.page = Page::Main,
@@ -371,31 +372,31 @@ impl Overlay {
                     let r = Rect::from_min_size(pos2(left - m.px(10.0), top + m.px(130.0) + i as f32 * row_h), vec2(m.px(640.0), row_h - m.px(8.0)));
                     let foc = if i == self.sel { 1.0 } else { 0.0 };
                     let (ic, label, val): (&str, &str, Option<String>) = match it {
-                        Item::Resume => (IC_PLAY, "Continuar", None),
-                        Item::Save => (IC_SAVE, "Salvar estado", None),
-                        Item::Load => (IC_LOAD, "Carregar estado", None),
-                        Item::Filter => (IC_TV, "Filtro de tela", Some(s.rt.video.filter.label().to_string())),
-                        Item::Scaling => (IC_TV, "Escala", Some(s.rt.video.scaling.label().to_string())),
-                        Item::Controls => (IC_GAME, "Controles", None),
-                        Item::Options => (IC_TUNE, "Opções do sistema", None),
-                        Item::Disc => (IC_DISC, "Disco", s.rt.disk_info().map(|(c, n)| format!("{} de {}", c + 1, n))),
-                        Item::Reset => (IC_RESET, "Reiniciar", None),
-                        Item::Exit => (IC_EXIT, "Sair do jogo", None),
+                        Item::Resume => (IC_PLAY, tr("Continuar"), None),
+                        Item::Save => (IC_SAVE, tr("Salvar estado"), None),
+                        Item::Load => (IC_LOAD, tr("Carregar estado"), None),
+                        Item::Filter => (IC_TV, tr("Filtro de tela"), Some(tr(s.rt.video.filter.label()).into())),
+                        Item::Scaling => (IC_TV, tr("Escala"), Some(tr(s.rt.video.scaling.label()).into())),
+                        Item::Controls => (IC_GAME, tr("Controles"), None),
+                        Item::Options => (IC_TUNE, tr("Opções do sistema"), None),
+                        Item::Disc => (IC_DISC, tr("Disco"), s.rt.disk_info().map(|(c, n)| localized("{} de {}", &[&(c + 1), &n]))),
+                        Item::Reset => (IC_RESET, tr("Reiniciar"), None),
+                        Item::Exit => (IC_EXIT, tr("Sair do jogo"), None),
                     };
                     list_row_edit(p, m, r, label, val.as_deref(), foc, Some(ic));
                 }
                 if self.confirm_exit {
                     let r = Rect::from_center_size(scr.center(), vec2(m.px(680.0), m.px(240.0)));
                     glass(p, m, r);
-                    p.text(pos2(r.center().x, r.top() + m.px(80.0)), Align2::CENTER_CENTER, "Sair do jogo?", bold(m.px(36.0)), TEXT);
-                    p.text(pos2(r.center().x, r.top() + m.px(130.0)), Align2::CENTER_CENTER, "O progresso salvo no jogo é mantido.", regular(m.px(22.0)), MUTED);
-                    hints(p, m, &[("A", "Sair"), ("B", "Cancelar")]);
+                    p.text(pos2(r.center().x, r.top() + m.px(80.0)), Align2::CENTER_CENTER, tr("Sair do jogo?"), bold(m.px(36.0)), TEXT);
+                    p.text(pos2(r.center().x, r.top() + m.px(130.0)), Align2::CENTER_CENTER, tr("O progresso salvo no jogo é mantido."), regular(m.px(22.0)), MUTED);
+                    hints(p, m, &[("A", tr("Sair")), ("B", tr("Cancelar"))]);
                 } else {
-                    hints(p, m, &[("A", "Selecionar"), ("‹ ›", "Mudar"), ("B", "Voltar ao jogo")]);
+                    hints(p, m, &[("A", tr("Selecionar")), ("‹ ›", tr("Mudar")), ("B", tr("Voltar ao jogo"))]);
                 }
             }
             Page::Save | Page::Load => {
-                p.text(pos2(left, top + m.px(130.0)), Align2::LEFT_TOP, if self.page == Page::Save { "Salvar estado" } else { "Carregar estado" }, bold(m.px(32.0)), TEXT);
+                p.text(pos2(left, top + m.px(130.0)), Align2::LEFT_TOP, if self.page == Page::Save { tr("Salvar estado") } else { tr("Carregar estado") }, bold(m.px(32.0)), TEXT);
                 let (cw, ch) = (m.px(380.0), m.px(214.0));
                 for i in 0..SLOTS {
                     let r = Rect::from_min_size(pos2(left + i as f32 * (cw + m.px(32.0)), top + m.px(200.0)), vec2(cw, ch));
@@ -417,15 +418,15 @@ impl Overlay {
                             .unwrap_or_default();
                         p.text(pos2(rr.left() + m.px(18.0), rr.bottom() - m.px(24.0)), Align2::LEFT_CENTER, format!("Slot {} · {}", i + 1, when), bold(m.px(20.0)), Color32::WHITE);
                     } else {
-                        p.text(rr.center(), Align2::CENTER_CENTER, format!("Slot {}\nvazio", i + 1), regular(m.px(24.0)), MUTED);
+                        p.text(rr.center(), Align2::CENTER_CENTER, localized("Slot {}\nvazio", &[&(i + 1)]), regular(m.px(24.0)), MUTED);
                     }
                 }
-                hints(p, m, &[("A", if self.page == Page::Save { "Salvar aqui" } else { "Carregar" }), ("B", "Voltar")]);
+                hints(p, m, &[("A", if self.page == Page::Save { tr("Salvar aqui") } else { "Carregar" }), ("B", tr("Voltar"))]);
             }
             Page::Controls => {
                 let ps = input.playstation_style();
                 let lay = pad::layout_for(s.det.system, pad::variant(s), &s.rt.input_desc);
-                p.text(pos2(left, top + m.px(130.0)), Align2::LEFT_TOP, "Controles", bold(m.px(32.0)), TEXT);
+                p.text(pos2(left, top + m.px(130.0)), Align2::LEFT_TOP, tr("Controles"), bold(m.px(32.0)), TEXT);
                 let mut diagram_y = top + m.px(185.0);
                 if lay.has_keyboard() {
                     let controller = if lay.is_joystick() { "Joystick" } else { "Controle" };
@@ -445,8 +446,8 @@ impl Overlay {
                 let cy = scr.bottom() - m.px(146.0);
                 if self.ctl_keyboard {
                     pad::draw_keyboard(p, area, &lay);
-                    text_fit(p, pos2(scr.center().x, cy), Align2::CENTER_CENTER, "As teclas usadas variam conforme o jogo.", regular(m.px(24.0)), MUTED, scr.width() - m.px(160.0));
-                    hints(p, m, &[("START", "Ver controle"), ("B", "Voltar")]);
+                    text_fit(p, pos2(scr.center().x, cy), Align2::CENTER_CENTER, tr("As teclas usadas variam conforme o jogo."), regular(m.px(24.0)), MUTED, scr.width() - m.px(160.0));
+                    hints(p, m, &[("START", tr("Ver controle")), ("B", tr("Voltar"))]);
                 } else if lay.len() > 0 {
                     let keyboard = input.last_keyboard && !capturing;
                     let look = pad::Look { sel: Some(self.ctl_sel), state: input.pad(0, &s.remap, &s.stick_remap), remap: &s.remap, sticks: &s.stick_remap, ps, keyboard, t, capturing };
@@ -455,27 +456,27 @@ impl Overlay {
                     let f = lay.func(self.ctl_sel);
                     if let Some(t0) = self.ctl_capture {
                         let remaining = (6.0 - t0.elapsed().as_secs_f32()).max(0.0).ceil();
-                        let ask = format!("{name} · Aperte um botão ou mova um analógico");
+                        let ask = format!("{name} · {}", tr("Aperte um botão ou mova um analógico"));
                         text_fit(p, pos2(scr.center().x, cy), Align2::CENTER_CENTER, &ask, bold(m.px(28.0)), ACCENT, scr.width() - m.px(160.0));
-                        p.text(pos2(scr.center().x, cy + m.px(39.0)), Align2::CENTER_CENTER, format!("Cancela em {remaining:.0} s"), regular(m.px(20.0)), MUTED);
+                        p.text(pos2(scr.center().x, cy + m.px(39.0)), Align2::CENTER_CENTER, localized("Cancela em {} s", &[&(remaining as u32)]), regular(m.px(20.0)), MUTED);
                         hints(p, m, &[]);
                     } else {
                         let line = format!("{name} · {}", pad::mapping(f, &s.remap, &s.stick_remap, ps, keyboard));
                         text_fit(p, pos2(scr.center().x, cy), Align2::CENTER_CENTER, &line, bold(m.px(28.0)), TEXT, scr.width() - m.px(160.0));
-                        let mut actions = vec![("A", "Trocar botão"), ("X", "Restaurar padrão")];
+                        let mut actions = vec![("A", tr("Trocar botão")), ("X", tr("Restaurar padrão"))];
                         if lay.has_keyboard() {
-                            actions.push(("START", "Ver teclado"));
+                            actions.push(("START", tr("Ver teclado")));
                         }
-                        actions.push(("B", "Voltar"));
+                        actions.push(("B", tr("Voltar")));
                         hints(p, m, &actions);
                     }
                 } else {
-                    hints(p, m, &[("B", "Voltar")]);
+                    hints(p, m, &[("B", tr("Voltar"))]);
                 }
             }
             Page::Options => {
                 let vis: Vec<usize> = s.rt.options.defs.iter().enumerate().filter(|(_, d)| d.visible && d.values.len() > 1).map(|(i, _)| i).collect();
-                p.text(pos2(left, top + m.px(130.0)), Align2::LEFT_TOP, "Opções do sistema", bold(m.px(32.0)), TEXT);
+                p.text(pos2(left, top + m.px(130.0)), Align2::LEFT_TOP, tr("Opções do sistema"), bold(m.px(32.0)), TEXT);
                 let list = Rect::from_min_max(pos2(left - m.px(10.0), top + m.px(190.0)), pos2(left + m.px(1100.0), scr.bottom() - m.px(110.0)));
                 let row_h = m.px(58.0);
                 let visible = (list.height() / row_h).floor().max(1.0) as usize;
@@ -485,9 +486,9 @@ impl Overlay {
                     let d = &s.rt.options.defs[di];
                     let r = Rect::from_min_size(pos2(list.left(), list.top() + (k - first) as f32 * row_h), vec2(list.width(), row_h - m.px(6.0)));
                     let cur = s.rt.options.value(&d.key).unwrap_or_default();
-                    let label = d.values.iter().find(|(v, _)| *v == cur).map(|(_, l)| l.clone()).unwrap_or(cur);
+                    let label = d.values.iter().find(|(v, _)| *v == cur).map(|(_, label)| label.as_str()).unwrap_or(&cur);
                     let foc = if k == self.opt_sel { 1.0 } else { 0.0 };
-                    list_row_edit(p, m, r, &d.desc, Some(&label), foc, None);
+                    list_row_edit(p, m, r, tr(&d.desc), Some(tr(label)), foc, None);
                 }
                 if let Some(&di) = vis.get(self.opt_sel) {
                     let d = &s.rt.options.defs[di];
@@ -495,14 +496,14 @@ impl Overlay {
                         let panel = Rect::from_min_max(pos2(list.right() + m.px(40.0), list.top()), pos2(scr.right() - m.px(80.0), list.top() + m.px(360.0)));
                         if panel.width() > m.px(260.0) {
                             glass(p, m, panel);
-                            text_wrap(p, pos2(panel.left() + m.px(28.0), panel.top() + m.px(26.0)), &d.info, regular(m.px(20.0)), Color32::from_rgb(200, 204, 218), panel.width() - m.px(56.0), 12);
+                            text_wrap(p, pos2(panel.left() + m.px(28.0), panel.top() + m.px(26.0)), tr(&d.info), regular(m.px(20.0)), Color32::from_rgb(200, 204, 218), panel.width() - m.px(56.0), 12);
                         }
                     }
                 }
                 if vis.is_empty() {
-                    p.text(pos2(left, top + m.px(200.0)), Align2::LEFT_TOP, "Este sistema não tem opções ajustáveis.", regular(m.px(24.0)), MUTED);
+                    p.text(pos2(left, top + m.px(200.0)), Align2::LEFT_TOP, tr("Este sistema não tem opções ajustáveis."), regular(m.px(24.0)), MUTED);
                 }
-                hints(p, m, &[("‹ ›", "Mudar"), ("LB", "Página"), ("RB", "Página"), ("B", "Voltar")]);
+                hints(p, m, &[("‹ ›", tr("Mudar")), ("LB", tr("Página")), ("RB", tr("Página")), ("B", tr("Voltar"))]);
             }
         }
         (close, out)

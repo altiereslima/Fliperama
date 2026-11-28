@@ -9,11 +9,13 @@ mod config;
 mod crash;
 mod detect;
 mod gfx;
+mod i18n;
 mod input;
 mod libretro;
 mod logger;
 mod pack;
 mod paths;
+mod scrape;
 mod systems;
 mod ui;
 

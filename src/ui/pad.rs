@@ -1,4 +1,5 @@
 //! Ilustrações dos controles e posições compartilhadas com os destaques.
+use crate::i18n::tr;
 use super::theme::*;
 use super::widgets::*;
 use crate::app::Session;
@@ -303,7 +304,7 @@ pub fn phys_short(i: usize, ps: bool) -> &'static str {
         (PH_SOUTH, true) => "Xis",
         (PH_EAST, true) => "Bola",
         (PH_WEST, true) => "Quadrado",
-        (PH_NORTH, true) => "Triângulo",
+        (PH_NORTH, true) => tr("Triângulo"),
         (PH_LB, false) => "LB",
         (PH_RB, false) => "RB",
         (PH_LT, false) => "LT",
@@ -332,12 +333,12 @@ pub fn phys_short(i: usize, ps: bool) -> &'static str {
 pub fn phys_long(i: usize, ps: bool) -> String {
     match i {
         PH_SOUTH | PH_EAST | PH_WEST | PH_NORTH => format!("botão {}", phys_short(i, ps)),
-        PH_UP => "direcional para cima".into(),
-        PH_DOWN => "direcional para baixo".into(),
-        PH_LEFT => "direcional para a esquerda".into(),
-        PH_RIGHT => "direcional para a direita".into(),
-        PH_LS => "apertar o analógico esquerdo".into(),
-        PH_RS => "apertar o analógico direito".into(),
+        PH_UP => tr("direcional para cima").into(),
+        PH_DOWN => tr("direcional para baixo").into(),
+        PH_LEFT => tr("direcional para a esquerda").into(),
+        PH_RIGHT => tr("direcional para a direita").into(),
+        PH_LS => tr("apertar o analógico esquerdo").into(),
+        PH_RS => tr("apertar o analógico direito").into(),
         _ => phys_short(i, ps).to_string(),
     }
 }
@@ -380,9 +381,9 @@ fn tag_long(func: u8, remap: &Remap, sticks: &StickRemap, ps: bool) -> String {
     owners.extend(sticks.iter().enumerate().filter(|(_, f)| **f == func).map(|(i, _)| stick_long(i)));
     if owners.is_empty() {
         let unassigned = if matches!(func, JAGUAR_KEY_FIRST..=JAGUAR_KEY_LAST) {
-            "sem remapeamento"
+            tr("sem remapeamento")
         } else {
-            "sem atribuição"
+            tr("sem atribuição")
         };
         default_c_axis(func, sticks).map_or_else(|| unassigned.into(), stick_long)
     } else {

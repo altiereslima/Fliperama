@@ -1,6 +1,7 @@
 //! Explorador de arquivos navegável pelo controle: abrir qualquer jogo ou
 //! escolher uma pasta de ROMs.
 
+use crate::i18n::{text as localized, tr};
 use super::theme::*;
 use super::widgets::*;
 use super::*;
@@ -179,17 +180,17 @@ impl BrowserState {
         let left = m.screen.left() + m.px(80.0);
         let top = m.screen.top() + m.px(118.0);
         let title = match &self.mode {
-            BrowseMode::OpenGame => "Abrir jogo".to_string(),
-            BrowseMode::PickFolder(PickTarget::Root) => "Escolher pasta raiz (roms)".to_string(),
-            BrowseMode::PickFolder(PickTarget::System(id)) => format!("Pasta de {}", crate::systems::System::from_id(id).map(|s| s.info().name).unwrap_or("")),
+            BrowseMode::OpenGame => tr("Abrir jogo").to_string(),
+            BrowseMode::PickFolder(PickTarget::Root) => tr("Escolher pasta raiz (roms)").to_string(),
+            BrowseMode::PickFolder(PickTarget::System(id)) => localized("Pasta de {}", &[&crate::systems::System::from_id(id).map(|s| s.info().name).unwrap_or("")]),
         };
         p.text(pos2(left, top), Align2::LEFT_TOP, title, bold(m.px(48.0)), TEXT);
-        let path = self.dir.as_ref().map(|d| d.display().to_string()).unwrap_or_else(|| "Este computador".into());
+        let path = self.dir.as_ref().map(|d| d.display().to_string()).unwrap_or_else(|| tr("Este computador").into());
         text_fit(p, pos2(left, top + m.px(62.0)), Align2::LEFT_TOP, &path, regular(m.px(22.0)), MUTED, m.screen.width() - m.px(160.0));
 
         let list = Rect::from_min_max(pos2(left - m.px(10.0), top + m.px(120.0)), pos2(m.screen.right() - m.px(80.0), m.screen.bottom() - m.px(100.0)));
         if n == 0 {
-            p.text(pos2(left, list.top() + m.px(30.0)), Align2::LEFT_TOP, if self.show_all { "Pasta vazia" } else { "Nenhum jogo ou pasta aqui (X mostra todos os arquivos)" }, regular(m.px(24.0)), MUTED);
+            p.text(pos2(left, list.top() + m.px(30.0)), Align2::LEFT_TOP, if self.show_all { tr("Pasta vazia") } else { tr("Nenhum jogo ou pasta aqui (X mostra todos os arquivos)") }, regular(m.px(24.0)), MUTED);
         } else {
             self.sel = self.sel.min(n - 1);
             let row_h = m.px(60.0);
@@ -213,13 +214,13 @@ impl BrowserState {
                 list_row(&pl, m, r, &e.label, if e.sub.is_empty() { None } else { Some(e.sub.as_str()) }, foc, Some(icon));
             }
         }
-        let mut h: Vec<(&str, &str)> = vec![("A", "Abrir")];
+        let mut h: Vec<(&str, &str)> = vec![("A", tr("Abrir"))];
         if matches!(self.mode, BrowseMode::PickFolder(_)) && self.dir.is_some() {
-            h.push(("Y", "Usar esta pasta"));
+            h.push(("Y", tr("Usar esta pasta")));
         } else {
-            h.push(("X", if self.show_all { "Só jogos" } else { "Todos os arquivos" }));
+            h.push(("X", if self.show_all { tr("Só jogos") } else { tr("Todos os arquivos") }));
         }
-        h.push(("B", if self.dir.is_some() { "Subir" } else { "Voltar" }));
+        h.push(("B", if self.dir.is_some() { tr("Subir") } else { tr("Voltar") }));
         hints(p, m, &h);
         BrowserResult::None
     }
@@ -230,7 +231,7 @@ fn roots(cfg: &Config) -> Vec<Entry> {
     let mut seen = std::collections::HashSet::new();
     for r in &cfg.roms_root {
         if r.is_dir() && seen.insert(r.clone()) {
-            v.push(Entry { label: format!("Jogos: {}", r.display()), sub: "pasta raiz".into(), path: r.clone(), kind: Kind::Shortcut });
+            v.push(Entry { label: localized("Jogos: {}", &[&r.display()]), sub: tr("pasta raiz").into(), path: r.clone(), kind: Kind::Shortcut });
         }
     }
     for (id, dirs) in &cfg.folders {
@@ -242,7 +243,7 @@ fn roots(cfg: &Config) -> Vec<Entry> {
         }
     }
     if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
-        for (sub, label) in [("Desktop", "Área de trabalho"), ("Downloads", "Downloads"), ("Documents", "Documentos")] {
+        for (sub, label) in [("Desktop", tr("Área de trabalho")), ("Downloads", "Downloads"), ("Documents", "Documentos")] {
             let p = home.join(sub);
             if p.is_dir() {
                 v.push(Entry { label: label.into(), sub: String::new(), path: p, kind: Kind::Shortcut });
@@ -252,7 +253,7 @@ fn roots(cfg: &Config) -> Vec<Entry> {
     for c in b'A'..=b'Z' {
         let p = PathBuf::from(format!("{}:\\", c as char));
         if p.exists() {
-            v.push(Entry { label: format!("Disco {}:", c as char), sub: String::new(), path: p, kind: Kind::Drive });
+            v.push(Entry { label: localized("Disco {}:", &[&(c as char)]), sub: String::new(), path: p, kind: Kind::Drive });
         }
     }
     v

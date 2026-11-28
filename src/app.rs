@@ -117,6 +117,7 @@ pub struct App {
 impl App {
     pub fn new(mode: Mode) -> App {
         let mut config = Config::load();
+        crate::i18n::set_language(config.language);
         config.read_only = matches!(mode, Mode::Shot(..) | Mode::Bench(..));
         config.create_roms_folders();
         App {
@@ -533,7 +534,7 @@ impl App {
                         Ok(a) => actions = a,
                         Err(_) => {
                             u.recover();
-                            u.toast("Algo deu errado nesta tela; voltei ao início");
+                            u.toast(crate::i18n::tr("Algo deu errado nesta tela; voltei ao início"));
                         }
                     }
                 }
@@ -620,6 +621,7 @@ impl App {
                     "LB" => Nav::PageLeft,
                     "RB" => Nav::PageRight,
                     "Start" => Nav::Start,
+                    "Select" => Nav::Select,
                     _ => Nav::Menu,
                 };
                 navs.push(n);
@@ -692,7 +694,7 @@ impl App {
                 if let Err(e) = self.launch(&p) {
                     log::error!("falha ao abrir {}: {e:#}", p.display());
                     if let Some(u) = &mut self.ui {
-                        u.toast(format!("Não foi possível abrir: {e:#}"));
+                        u.toast(crate::i18n::text("Não foi possível abrir: {}", &[&format_args!("{e:#}")]));
                     }
                 } else if let (Some(u), Some(s)) = (&mut self.ui, &self.session) {
                     u.on_game_started(s.det.system);

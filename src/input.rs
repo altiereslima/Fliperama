@@ -412,6 +412,7 @@ impl Input {
                 KeyCode::KeyA => Some(Nav::ActionX),
                 KeyCode::KeyS => Some(Nav::ActionY),
                 KeyCode::Tab => Some(Nav::Start),
+                KeyCode::ShiftRight => Some(Nav::Select),
                 _ => None,
             };
             if let Some(n) = n {

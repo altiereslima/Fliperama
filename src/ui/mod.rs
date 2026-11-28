@@ -3,6 +3,7 @@
 //! Telas: Início (continuar jogando + sistemas + atalhos), Jogos de um sistema,
 //! Explorador de arquivos, Pastas de jogos, Configurações e o menu durante o jogo.
 
+use crate::i18n::{text as localized, tr};
 pub mod browser;
 pub mod library;
 pub mod overlay;
@@ -78,6 +79,7 @@ pub struct GamesState {
     pub sys: System,
     pub sel: usize,
     pub scroll: f32,
+    art: usize,
 }
 
 pub enum Screen {
@@ -108,6 +110,7 @@ pub struct Ui {
     tint: (Color32, Color32),
     t0: Instant,
     scanned_once: bool,
+    scrape: Option<crate::scrape::Job>,
     sprites: Option<sprites::Sprites>,
     /// Selo "que sistema é este" mostrado por 2 s ao abrir um jogo.
     badge: Option<(System, Instant)>,
@@ -170,11 +173,11 @@ pub fn ago(secs: u64) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let d = now.saturating_sub(secs);
     match d {
-        0..=59 => "agora mesmo".into(),
-        60..=3599 => format!("há {} min", d / 60),
-        3600..=86399 => format!("há {} h", d / 3600),
-        86400..=172799 => "ontem".into(),
-        _ => format!("há {} dias", d / 86400),
+        0..=59 => tr("agora mesmo").into(),
+        60..=3599 => localized("há {} min", &[&(d / 60)]),
+        3600..=86399 => localized("há {} h", &[&(d / 3600)]),
+        86400..=172799 => tr("ontem").into(),
+        _ => localized("há {} dias", &[&(d / 86400)]),
     }
 }
 
@@ -195,6 +198,7 @@ impl Ui {
             tint: (ACCENT2, ACCENT),
             t0: Instant::now(),
             scanned_once: false,
+            scrape: None,
             sprites: None,
             badge: None,
         }
@@ -272,6 +276,22 @@ impl Ui {
         };
         if self.lib.poll() {
             self.scanned_once = true;
+        }
+        if let Some(job) = &mut self.scrape {
+            job.poll();
+            let progress = job.progress;
+            if progress.done {
+                self.scrape = None;
+                if progress.updated > 0 { self.lib.rescan(cfg); }
+                let message = if progress.cancelled {
+                    crate::i18n::text("Busca cancelada. Jogos atualizados: {}", &[&progress.updated])
+                } else if progress.errors > 0 {
+                    crate::i18n::text("Jogos atualizados: {}. Falhas de busca: {}", &[&progress.updated, &progress.errors])
+                } else {
+                    crate::i18n::text("Busca concluída. Jogos atualizados: {}", &[&progress.updated])
+                };
+                self.toast(message);
+            }
         }
         self.images.poll(&ctx);
 
@@ -389,7 +409,7 @@ impl Ui {
                         settings::apply_pick(cfg, &target, dir);
                         out.push(Action::SaveConfig);
                         self.lib.rescan(cfg);
-                        self.toast("Pasta adicionada");
+                        self.toast(tr("Pasta adicionada"));
                         keep = false;
                     }
                 }
@@ -407,7 +427,8 @@ impl Ui {
                 }
             }
             Screen::Settings(s) => {
-                let r = s.frame(&painter, &m, cfg, navs);
+                let progress = self.scrape.as_ref().map(|job| job.progress);
+                let r = s.frame(&painter, &m, cfg, navs, progress);
                 match r {
                     settings::SettingsResult::None => {}
                     settings::SettingsResult::Close => keep = false,
@@ -415,9 +436,34 @@ impl Ui {
                     settings::SettingsResult::Fullscreen => out.push(Action::ToggleFullscreen),
                     settings::SettingsResult::Rescan => {
                         self.lib.rescan(cfg);
-                        self.toast("Procurando jogos nas pastas…");
+                        self.toast(tr("Procurando jogos nas pastas…"));
                     }
                     settings::SettingsResult::Folders => push = Some(Screen::Folders(settings::FoldersState::new())),
+                    settings::SettingsResult::Scrape => {
+                        if let Some(job) = &self.scrape {
+                            job.cancel();
+                            self.toast(crate::i18n::tr("Cancelando busca…"));
+                        } else if self.lib.scanning {
+                            self.toast(crate::i18n::tr("Aguarde a biblioteca terminar de carregar."));
+                        } else {
+                            let targets: Vec<_> = self.lib.systems.iter().flat_map(|(&system, games)| {
+                                games.iter().map(move |game| crate::scrape::Target {
+                                    system, path: game.path.clone(), name: game.name.clone(), cover: game.image.clone(),
+                                })
+                            }).collect();
+                            if targets.is_empty() {
+                                self.toast(crate::i18n::tr("Nenhum jogo na biblioteca."));
+                            } else {
+                                match crate::scrape::Job::start(targets) {
+                                    Ok(job) => self.scrape = Some(job),
+                                    Err(error) => {
+                                        log::warn!("catálogo: {error}");
+                                        self.toast(crate::i18n::tr("Não foi possível iniciar a busca."));
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -450,7 +496,7 @@ impl Ui {
     fn home(&mut self, p: &egui::Painter, m: &Metrics, cfg: &mut Config, navs: &[Nav], push: &mut Option<Screen>, out: &mut Vec<Action>, ctx: &egui::Context) {
         let recents: Vec<crate::config::Recent> = cfg.recents.iter().filter(|r| r.path.exists()).take(12).cloned().collect();
         let systems = home_systems(&self.lib);
-        let actions: [(&str, &str); 4] = [(IC_OPEN, "Abrir jogo"), (IC_LIBRARY, "Pastas de jogos"), (IC_SETTINGS, "Configurações"), (IC_POWER, "Sair")];
+        let actions: [(&str, &str); 4] = [(IC_OPEN, tr("Abrir jogo")), (IC_LIBRARY, tr("Pastas de jogos")), (IC_SETTINGS, tr("Configurações")), (IC_POWER, tr("Sair"))];
         let rows_len = [recents.len(), systems.len(), actions.len()];
         let h = &mut self.home;
         if rows_len[h.row] == 0 {
@@ -470,7 +516,7 @@ impl Ui {
                 Nav::PageRight => h.col[h.row] = (h.col[h.row] + 5).min(rows_len[h.row].saturating_sub(1)),
                 Nav::ActionY => *push = Some(Screen::Browser(browser::BrowserState::open_game(cfg))),
                 Nav::Start => *push = Some(Screen::Settings(settings::SettingsState::new())),
-                Nav::Back => self.confirm = Some(Confirm { text: "Sair do Fliperama?".into(), yes: ConfirmAction::Quit, sel: 1 }),
+                Nav::Back => self.confirm = Some(Confirm { text: tr("Sair do Fliperama?").into(), yes: ConfirmAction::Quit, sel: 1 }),
                 Nav::Accept => match h.row {
                     0 => {
                         if let Some(r) = recents.get(h.col[0]) {
@@ -480,14 +526,14 @@ impl Ui {
                     }
                     1 => {
                         if let Some(s) = systems.get(h.col[1]) {
-                            *push = Some(Screen::Games(GamesState { sys: *s, sel: 0, scroll: 0.0 }));
+                            *push = Some(Screen::Games(GamesState { sys: *s, sel: 0, scroll: 0.0, art: 0 }));
                         }
                     }
                     _ => match h.col[2] {
                         0 => *push = Some(Screen::Browser(browser::BrowserState::open_game(cfg))),
                         1 => *push = Some(Screen::Folders(settings::FoldersState::new())),
                         2 => *push = Some(Screen::Settings(settings::SettingsState::new())),
-                        _ => self.confirm = Some(Confirm { text: "Sair do Fliperama?".into(), yes: ConfirmAction::Quit, sel: 1 }),
+                        _ => self.confirm = Some(Confirm { text: tr("Sair do Fliperama?").into(), yes: ConfirmAction::Quit, sel: 1 }),
                     },
                 },
                 _ => {}
@@ -519,7 +565,7 @@ impl Ui {
 
         // --- Continuar jogando ---
         if !recents.is_empty() {
-            p.text(pos2(left, y), Align2::LEFT_TOP, "Continuar jogando", bold(m.px(30.0)), TEXT);
+            p.text(pos2(left, y), Align2::LEFT_TOP, tr("Continuar jogando"), bold(m.px(30.0)), TEXT);
             let cy = y + m.px(58.0);
             let (cw, ch) = (m.px(400.0), m.px(225.0));
             let gap = m.px(34.0);
@@ -565,7 +611,7 @@ impl Ui {
         // --- Sistemas ---
         p.text(pos2(left, y), Align2::LEFT_TOP, "Sistemas", bold(m.px(30.0)), TEXT);
         if self.lib.scanning {
-            p.text(pos2(left + m.px(150.0), y + m.px(8.0)), Align2::LEFT_TOP, "procurando jogos…", regular(m.px(20.0)), MUTED);
+            p.text(pos2(left + m.px(150.0), y + m.px(8.0)), Align2::LEFT_TOP, tr("procurando jogos…"), regular(m.px(20.0)), MUTED);
         }
         let cy = y + m.px(58.0);
         let (cw, ch) = (m.px(250.0), m.px(290.0));
@@ -609,7 +655,7 @@ impl Ui {
             let n = self.lib.count(*s);
             let known = self.scanned_once || !self.lib.scanning || n > 0;
             if known {
-                let count = if n == 1 { "1 jogo".to_string() } else { format!("{n} jogos") };
+                let count = localized(if n == 1 { "{} jogo" } else { "{} jogos" }, &[&n]);
                 let pill = inner.layout_no_wrap(count, bold(m.px(16.0)), Color32::WHITE);
                 let pr = Rect::from_min_size(pos2(rr.left() + m.px(16.0), rr.top() + m.px(16.0)), pill.size() + vec2(m.px(22.0), m.px(12.0)));
                 inner.rect_filled(pr, CornerRadius::from(pr.height() / 2.0), Color32::from_black_alpha(80));
@@ -633,7 +679,7 @@ impl Ui {
             x += w + m.px(26.0);
         }
 
-        hints(p, m, &[("A", "Abrir"), ("Y", "Abrir jogo"), ("START", "Configurações"), ("B", "Sair")]);
+        hints(p, m, &[("A", tr("Abrir")), ("Y", tr("Abrir jogo")), ("START", tr("Configurações")), ("B", tr("Sair"))]);
         let _ = out;
     }
 
@@ -648,6 +694,7 @@ impl Ui {
         let n = games.len();
         // a biblioteca pode ter encolhido desde o último quadro (nova busca)
         g.sel = g.sel.min(n.saturating_sub(1));
+        let previous_selection = g.sel;
         let mut keep = true;
         let mut wrapped = false;
         for nav in navs {
@@ -662,11 +709,12 @@ impl Ui {
                 }
                 Nav::Left => g.sel = g.sel.saturating_sub(10),
                 Nav::Right => g.sel = (g.sel + 10).min(n.saturating_sub(1)),
+                Nav::Select => g.art = g.art.wrapping_add(1),
                 Nav::ActionX => {
                     if let Some(gm) = games.get(g.sel) {
                         cfg.toggle_favorite(gm.path.clone());
                         out.push(Action::SaveConfig);
-                        self.toast(if cfg.is_favorite(&gm.path) { "Adicionado aos favoritos" } else { "Removido dos favoritos" });
+                        self.toast(if cfg.is_favorite(&gm.path) { tr("Adicionado aos favoritos") } else { tr("Removido dos favoritos") });
                     }
                 }
                 Nav::Accept => {
@@ -681,6 +729,7 @@ impl Ui {
                 _ => {}
             }
         }
+        if g.sel != previous_selection { g.art = 0; }
         let left = m.screen.left() + m.px(80.0);
         let top = m.screen.top() + m.px(118.0);
         // ícone do console à esquerda, centralizado no bloco título + subtítulo
@@ -693,15 +742,15 @@ impl Ui {
             tx += icon_sz + m.px(20.0);
         }
         p.text(pos2(tx, top), Align2::LEFT_TOP, info.name, bold(m.px(52.0)), TEXT);
-        let sub = if n == 1 { "1 jogo".to_string() } else { format!("{n} jogos") };
+        let sub = localized(if n == 1 { "{} jogo" } else { "{} jogos" }, &[&n]);
         p.text(pos2(tx, top + m.px(66.0)), Align2::LEFT_TOP, format!("{} · {} · {}", info.maker, info.year, sub), regular(m.px(22.0)), MUTED);
 
         if n == 0 {
             let r = Rect::from_min_size(pos2(left, top + m.px(150.0)), vec2(m.px(900.0), m.px(260.0)));
             glass(p, m, r);
-            p.text(pos2(r.left() + m.px(40.0), r.top() + m.px(50.0)), Align2::LEFT_TOP, if self.lib.scanning { "Procurando jogos…" } else { "Nenhum jogo encontrado" }, bold(m.px(34.0)), TEXT);
-            text_wrap(p, pos2(r.left() + m.px(40.0), r.top() + m.px(110.0)), "Adicione a pasta onde ficam os jogos deste sistema. Também dá para abrir qualquer arquivo pelo explorador.", regular(m.px(23.0)), MUTED, r.width() - m.px(80.0), 3);
-            hints(p, m, &[("A", "Adicionar pasta"), ("Y", "Abrir jogo"), ("B", "Voltar")]);
+            p.text(pos2(r.left() + m.px(40.0), r.top() + m.px(50.0)), Align2::LEFT_TOP, if self.lib.scanning { tr("Procurando jogos…") } else { tr("Nenhum jogo encontrado") }, bold(m.px(34.0)), TEXT);
+            text_wrap(p, pos2(r.left() + m.px(40.0), r.top() + m.px(110.0)), tr("Adicione a pasta onde ficam os jogos deste sistema. Também dá para abrir qualquer arquivo pelo explorador."), regular(m.px(23.0)), MUTED, r.width() - m.px(80.0), 3);
+            hints(p, m, &[("A", tr("Adicionar pasta")), ("Y", tr("Abrir jogo")), ("B", tr("Voltar"))]);
             return keep;
         }
         g.sel = g.sel.min(n - 1);
@@ -734,13 +783,20 @@ impl Ui {
         let gm = &games[g.sel];
         let panel = Rect::from_min_max(pos2(left + m.px(880.0), top + m.px(20.0)), pos2(m.screen.right() - m.px(80.0), m.screen.bottom() - m.px(100.0)));
         let img_r = Rect::from_min_size(panel.min, vec2(panel.width(), panel.height() * 0.55));
-        if let Some(ip) = &gm.image {
+        let images = std::iter::once(gm.image.as_ref()).chain(gm.artwork.iter().map(Option::as_ref));
+        let gallery: Vec<_> = images.zip(crate::scrape::ARTWORKS)
+            .filter_map(|(image, (_, _, label))| image.map(|path| (path, label)))
+            .collect();
+        if let Some((ip, label)) = gallery.get(g.art % gallery.len().max(1)) {
             if let Some(tex) = self.images.get(ip) {
                 let [w, h] = tex.size();
                 let s = (img_r.width() / w as f32).min(img_r.height() / h as f32);
                 let dst = Rect::from_center_size(img_r.center(), vec2(w as f32 * s, h as f32 * s));
                 shadow(p, dst, m.px(16.0), m.px(26.0), 0.6);
                 image_rounded(p, &tex, dst, m.px(16.0), Color32::WHITE);
+            }
+            if gallery.len() > 1 {
+                p.text(img_r.center_bottom(), Align2::CENTER_TOP, crate::i18n::tr(label), regular(m.px(16.0)), MUTED);
             }
         } else {
             let r = Rect::from_center_size(img_r.center(), vec2(img_r.height() * 1.2, img_r.height() * 0.8));
@@ -767,7 +823,8 @@ impl Ui {
             }
         }
         if !gm.players.is_empty() {
-            meta.push(format!("{} jogador{}", gm.players, if gm.players == "1" { "" } else { "es" }));
+            let template = if gm.players == "1" { "{} jogador" } else { "{} jogadores" };
+            meta.push(localized(template, &[&gm.players]));
         }
         if !meta.is_empty() {
             text_fit(p, pos2(panel.left(), y), Align2::LEFT_TOP, &meta.join("  ·  "), regular(m.px(21.0)), ACCENT, panel.width());
@@ -779,7 +836,9 @@ impl Ui {
         } else {
             text_fit(p, pos2(panel.left(), y), Align2::LEFT_TOP, info.name, regular(m.px(21.0)), MUTED, panel.width());
         }
-        hints(p, m, &[("A", "Jogar"), ("X", "Favorito"), ("LB", "Letra anterior"), ("RB", "Próxima letra"), ("B", "Voltar")]);
+        let mut actions = vec![("A", tr("Jogar")), ("X", tr("Favorito")), ("LB", tr("Letra anterior")), ("RB", tr("Próxima letra")), ("B", tr("Voltar"))];
+        if gallery.len() > 1 { actions.insert(2, ("SELECT", tr("Trocar imagem"))); }
+        hints(p, m, &actions);
         keep
     }
 
@@ -830,7 +889,11 @@ fn top_bar(p: &egui::Painter, m: &Metrics, input: &Input, sp: Option<&sprites::S
     let rx = m.screen.right() - m.px(80.0);
     let cr = p.text(pos2(rx, y), Align2::RIGHT_CENTER, local_clock(), bold(m.px(30.0)), TEXT);
     let pads = input.connected_names().len();
-    let label = if pads == 0 { "sem controle".to_string() } else if pads == 1 { "1 controle".into() } else { format!("{pads} controles") };
+    let label = if pads == 0 {
+        tr("sem controle").into()
+    } else {
+        localized(if pads == 1 { "{} controle" } else { "{} controles" }, &[&pads])
+    };
     let lr = p.text(pos2(cr.left() - m.px(36.0), y), Align2::RIGHT_CENTER, label, regular(m.px(20.0)), MUTED);
     p.text(pos2(lr.left() - m.px(12.0), y), Align2::RIGHT_CENTER, IC_GAME, icons(m.px(24.0)), if pads > 0 { Color32::from_rgb(120, 230, 150) } else { MUTED });
 }
@@ -892,7 +955,7 @@ fn draw_loading(p: &egui::Painter, m: &Metrics, title: &str, color: Color32, sys
     }
     sprites::scanlines(p, r, m.u, 0.18);
     p.text(pos2(r.center().x, r.center().y - m.px(20.0)), Align2::CENTER_BOTTOM, title, bold(m.px(44.0)), TEXT);
-    p.text(pos2(r.center().x, r.center().y + m.px(10.0)), Align2::CENTER_TOP, "Abrindo…", regular(m.px(24.0)), MUTED);
+    p.text(pos2(r.center().x, r.center().y + m.px(10.0)), Align2::CENTER_TOP, tr("Abrindo…"), regular(m.px(24.0)), MUTED);
     // indicador giratório
     let c = pos2(r.center().x, r.center().y + m.px(110.0));
     for k in 0..10 {
@@ -907,7 +970,7 @@ fn draw_confirm(p: &egui::Painter, m: &Metrics, c: &Confirm) {
     let r = Rect::from_center_size(m.screen.center(), vec2(m.px(720.0), m.px(300.0)));
     glass(p, m, r);
     p.text(pos2(r.center().x, r.top() + m.px(80.0)), Align2::CENTER_CENTER, &c.text, bold(m.px(36.0)), TEXT);
-    for (i, label) in ["Sim", "Não"].iter().enumerate() {
+    for (i, label) in [tr("Sim"), tr("Não")].iter().enumerate() {
         let br = Rect::from_center_size(pos2(r.center().x + if i == 0 { -m.px(130.0) } else { m.px(130.0) }, r.bottom() - m.px(80.0)), vec2(m.px(200.0), m.px(70.0)));
         let foc = if c.sel == i { 1.0 } else { 0.0 };
         let rr = card(p, m, br, if c.sel == i { Color32::from_rgb(50, 54, 74) } else { Color32::from_rgb(30, 32, 46) }, foc);

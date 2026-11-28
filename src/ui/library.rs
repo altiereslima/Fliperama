@@ -14,6 +14,7 @@ pub struct Game {
     pub name: String,
     pub desc: String,
     pub image: Option<PathBuf>,
+    pub artwork: [Option<PathBuf>; 2],
     pub marquee: Option<PathBuf>,
     pub year: String,
     pub developer: String,
@@ -131,7 +132,7 @@ fn put(out: &mut Vec<u8>, s: &str) {
 }
 
 fn save_cache(list: &[(System, Vec<Game>)]) {
-    let mut out = b"FLPLIB1\0".to_vec();
+    let mut out = b"FLPLIB2\0".to_vec();
     out.extend_from_slice(&(list.len() as u32).to_le_bytes());
     for (s, games) in list {
         put(&mut out, s.info().id);
@@ -141,6 +142,9 @@ fn save_cache(list: &[(System, Vec<Game>)]) {
             put(&mut out, &g.name);
             put(&mut out, &g.desc);
             put(&mut out, &g.image.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or_default());
+            for path in &g.artwork {
+                put(&mut out, &path.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or_default());
+            }
             put(&mut out, &g.year);
             put(&mut out, &g.developer);
             put(&mut out, &g.genre);
@@ -155,7 +159,7 @@ fn save_cache(list: &[(System, Vec<Game>)]) {
 
 fn load_cache() -> Option<Vec<(System, Vec<Game>)>> {
     let d = std::fs::read(cache_path()).ok()?;
-    if d.len() < 12 || &d[..8] != b"FLPLIB1\0" {
+    if d.len() < 12 || &d[..8] != b"FLPLIB2\0" {
         return None;
     }
     let mut p = 8usize;
@@ -182,11 +186,14 @@ fn load_cache() -> Option<Vec<(System, Vec<Game>)>> {
             let name = str_at(&mut p)?;
             let desc = str_at(&mut p)?;
             let img = str_at(&mut p)?;
+            let snapshot = str_at(&mut p)?;
+            let title_art = str_at(&mut p)?;
             let year = str_at(&mut p)?;
             let developer = str_at(&mut p)?;
             let genre = str_at(&mut p)?;
             let players = str_at(&mut p)?;
-            games.push(Game { path, name, desc, image: if img.is_empty() { None } else { Some(PathBuf::from(img)) }, marquee: None, year, developer, genre, players });
+            let artwork = [snapshot, title_art].map(|image| (!image.is_empty()).then(|| PathBuf::from(image)));
+            games.push(Game { path, name, desc, image: if img.is_empty() { None } else { Some(PathBuf::from(img)) }, artwork, marquee: None, year, developer, genre, players });
         }
         if let Some(s) = System::from_id(&id) {
             sort_games(&mut games);
@@ -321,6 +328,28 @@ fn scan_system(sys: System, dirs: &[PathBuf]) -> Vec<Game> {
             }
             g.path = f;
             games.push(g);
+        }
+    }
+    let media_root = crate::paths::data_dir().join("catalogo");
+    if media_root.join(info.id).is_dir() {
+        for game in &mut games {
+            let dir = crate::scrape::media_dir(&media_root, sys, &game.path);
+            let files = crate::scrape::ARTWORKS.map(|(_, file, _)| {
+                let path = dir.join(file);
+                path.is_file().then_some(path)
+            });
+            let [cover, snapshot, title_art] = files;
+            if game.image.as_ref().is_none_or(|file| !file.is_file()) {
+                game.image = cover;
+            }
+            game.artwork = [snapshot, title_art];
+            let metadata = crate::scrape::metadata(&dir);
+            for (current, found) in [
+                (&mut game.year, metadata.year), (&mut game.developer, metadata.developer),
+                (&mut game.genre, metadata.genre), (&mut game.players, metadata.players),
+            ] {
+                if current.is_empty() { *current = found; }
+            }
         }
     }
     sort_games(&mut games);

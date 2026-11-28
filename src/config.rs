@@ -21,6 +21,7 @@ pub struct Config {
     pub fullscreen: bool,
     pub vsync: bool,
     pub show_fps: bool,
+    pub language: crate::i18n::LanguageChoice,
     /// Fundo retrô no menu (mosaico de consoles + linhas de varredura).
     pub retro_ui: bool,
     pub recents: Vec<Recent>,
@@ -67,6 +68,7 @@ impl Default for Config {
             fullscreen: true,
             vsync: true,
             show_fps: false,
+            language: crate::i18n::LanguageChoice::System,
             retro_ui: true,
             recents: Vec::new(),
             favorites: Vec::new(),
