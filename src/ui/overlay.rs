@@ -55,7 +55,7 @@ pub struct Overlay {
 
 fn state_path(s: &Session, slot: usize) -> PathBuf {
     let title = crate::paths::safe_name(&s.det.title());
-    crate::paths::states_dir(s.det.system.info().id).join(format!("{title}.state{}", slot + 1))
+    crate::paths::states_dir(s.det.system.storage_id()).join(format!("{title}.state{}", slot + 1))
 }
 
 fn thumb_of(state: &PathBuf) -> PathBuf {
@@ -138,8 +138,7 @@ impl Overlay {
                         _ => 0,
                     };
                     match nav {
-                        Nav::Up => self.sel = self.sel.saturating_sub(1),
-                        Nav::Down => self.sel = (self.sel + 1).min(items.len() - 1),
+                        Nav::Up | Nav::Down => self.sel = nav.step_in_list(self.sel, items.len()),
                         Nav::Menu | Nav::Back => close = true,
                         Nav::Left | Nav::Right | Nav::Accept => match items[self.sel] {
                             Item::Resume => {
@@ -327,8 +326,7 @@ impl Overlay {
                         _ => 0,
                     };
                     match nav {
-                        Nav::Up => self.opt_sel = self.opt_sel.saturating_sub(1),
-                        Nav::Down => self.opt_sel = (self.opt_sel + 1).min(vis.len().saturating_sub(1)),
+                        Nav::Up | Nav::Down => self.opt_sel = nav.step_in_list(self.opt_sel, vis.len()),
                         Nav::PageLeft => self.opt_sel = self.opt_sel.saturating_sub(8),
                         Nav::PageRight => self.opt_sel = (self.opt_sel + 8).min(vis.len().saturating_sub(1)),
                         Nav::Back => self.page = Page::Main,

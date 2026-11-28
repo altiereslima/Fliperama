@@ -109,7 +109,8 @@ pub fn system_icon(s: System) -> (u8, u8) {
         Dos => (22, 20),
         Arcade => (4, 0),
         Xbox => (12, 20),
-        PcEngine => (9, 19),
+        Xbox360 => (15, 20),
+        PcEngine | PcEngineCd => (9, 19),
         Atari2600 => (5, 0),
     }
 }

@@ -147,7 +147,9 @@ fn abbrev(s: System) -> &'static str {
         Dos => "DOS",
         Arcade => "ARC",
         Xbox => "XBOX",
+        Xbox360 => "360",
         PcEngine => "PCE",
+        PcEngineCd => "PCE CD",
         Atari2600 => "2600",
     }
 }
@@ -456,24 +458,10 @@ impl Ui {
         }
         for n in navs {
             match n {
-                Nav::Up => {
-                    let mut r = h.row;
-                    while r > 0 {
-                        r -= 1;
-                        if rows_len[r] > 0 {
-                            h.row = r;
-                            break;
-                        }
-                    }
-                }
-                Nav::Down => {
-                    let mut r = h.row;
-                    while r < 2 {
-                        r += 1;
-                        if rows_len[r] > 0 {
-                            h.row = r;
-                            break;
-                        }
+                Nav::Up | Nav::Down => {
+                    for _ in 0..rows_len.len() {
+                        h.row = n.step_in_list(h.row, rows_len.len());
+                        if rows_len[h.row] > 0 { break; }
                     }
                 }
                 Nav::Left => h.col[h.row] = h.col[h.row].saturating_sub(1),
@@ -661,10 +649,14 @@ impl Ui {
         // a biblioteca pode ter encolhido desde o último quadro (nova busca)
         g.sel = g.sel.min(n.saturating_sub(1));
         let mut keep = true;
+        let mut wrapped = false;
         for nav in navs {
             match nav {
-                Nav::Up => g.sel = g.sel.saturating_sub(1),
-                Nav::Down => g.sel = (g.sel + 1).min(n.saturating_sub(1)),
+                Nav::Up | Nav::Down => {
+                    let next = nav.step_in_list(g.sel, n);
+                    wrapped |= g.sel.abs_diff(next) > 1;
+                    g.sel = next;
+                }
                 Nav::PageLeft | Nav::PageRight => {
                     g.sel = library::jump_group(&games, g.sel, *nav == Nav::PageRight);
                 }
@@ -718,7 +710,7 @@ impl Ui {
         let row_h = m.px(62.0);
         let visible = (list.height() / row_h).floor().max(1.0);
         let target = (g.sel as f32 - (visible / 2.0 - 0.5)).clamp(0.0, (n as f32 - visible).max(0.0)) * row_h;
-        g.scroll = ctx.animate_value_with_time(egui::Id::new(("gl_scroll", info.id)), target, 0.18);
+        g.scroll = ctx.animate_value_with_time(egui::Id::new(("gl_scroll", info.id)), target, if wrapped { 0.0 } else { 0.18 });
         let pl = p.with_clip_rect(list.expand2(vec2(m.px(20.0), 0.0)));
         let first = (g.scroll / row_h).floor() as usize;
         for i in first..(first + visible as usize + 2).min(n) {

@@ -1,10 +1,12 @@
 //! Núcleos e BIOS: extrai do `core.bin` sob demanda e, se faltar BIOS,
-//! procura nas pastas próximas da ROM.
+//! procura nas pastas próximas da ROM e no RetroBat.
 
 use crate::pack::{ExtractCache, Pack};
 use crate::paths;
 use crate::systems::System;
 use anyhow::{bail, Result};
+use std::fs::{self, File};
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 pub struct Assets {
@@ -30,7 +32,7 @@ fn system_prefixes(sys: System) -> &'static [&'static str] {
         GameBoyAdvance => &["system/gba_bios.bin"],
         Amiga => &["system/kick", "system/whdload."],
         Nes => &["system/disksys.rom"],
-        PcEngine => &["system/syscard", "system/gexpress.pce"],
+        PcEngine | PcEngineCd => &["system/syscard", "system/gexpress.pce"],
         _ => &[],
     }
 }
@@ -43,8 +45,12 @@ fn required_bios(sys: System) -> &'static [&'static [&'static str]] {
         Saturn => &[&["sega_101.bin", "mpr-17933.bin"]],
         SegaCd => &[&["bios_CD_U.bin", "bios_CD_E.bin", "bios_CD_J.bin"]],
         Dreamcast => &[&["dc/dc_boot.bin"]],
-        NeoGeoCd => &[&["neocd/neocd.bin", "neocd/neocd_z.rom", "neocd/top-sp1.bin", "neocd/uni-bioscd.rom"], &["neocd/000-lo.lo"]],
-        NeoGeo => &[&["neogeo.zip"]],
+        NeoGeoCd => &[
+            &["neocd/neocd.bin", "neocd/neocd_z.rom", "neocd/top-sp1.bin", "neocd/front-sp1.bin", "neocd/uni-bioscd.rom",
+              "neocd/neocd_f.rom", "neocd/neocd_t.rom", "neocd/neocd_sf.rom", "neocd/neocd_st.rom", "neocd/neocd_sz.rom"],
+            &["neocd/000-lo.lo", "neocd/ng-lo.rom"],
+        ],
+        NeoGeo => &[&["fbneo/neogeo.zip", "neogeo.zip"]],
         Panasonic3do => &[&["panafz10.bin", "panafz1.bin", "goldstar.bin"]],
         Amiga => &[&["kick34005.A500", "kick40068.A1200"]],
         _ => &[],
@@ -113,11 +119,20 @@ impl Assets {
             }
             self.cache.save();
         }
+        let dirs = bios_dirs(rom);
+        if sys == System::PcEngineCd {
+            prepare_syscard3(&sysdir, &dirs);
+        }
+        if sys == System::NeoGeoCd
+            && required_bios(sys).iter().any(|group| !group.iter().any(|f| sysdir.join(f).is_file()))
+        {
+            prepare_neocd_archive(&sysdir, &dirs);
+        }
         for group in required_bios(sys) {
-            if group.iter().any(|f| sysdir.join(f).exists()) {
+            if group.iter().any(|f| sysdir.join(f).is_file()) {
                 continue;
             }
-            if let Some((name, found)) = find_bios_near(rom, group) {
+            if let Some((name, found)) = find_bios_near(&dirs, group) {
                 let dst = sysdir.join(name);
                 if let Some(p) = dst.parent() {
                     let _ = std::fs::create_dir_all(p);
@@ -134,20 +149,20 @@ impl Assets {
     }
 }
 
-/// Procura um dos arquivos do grupo perto da ROM: pasta da ROM, pastas-pai
-/// (até três níveis) e subpastas de BIOS de cada uma.
-fn find_bios_near<'a>(rom: &Path, group: &[&'a str]) -> Option<(&'a str, PathBuf)> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    let mut cur = rom.parent();
-    for _ in 0..4 {
-        let Some(d) = cur else { break };
+fn bios_dirs(rom: &Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let exe = paths::exe_dir();
+    for d in rom.ancestors().skip(1).take(4).chain(std::iter::once(exe.as_path())) {
         dirs.push(d.to_path_buf());
-        for sub in ["bios", "BIOS", "system", "System", "Bios", "neocd", "dc"] {
+        for sub in ["bios", "system", "neocd", "dc"] {
             dirs.push(d.join(sub));
         }
-        cur = d.parent();
     }
-    for d in &dirs {
+    dirs
+}
+
+fn find_bios_near<'a>(dirs: &[PathBuf], group: &[&'a str]) -> Option<(&'a str, PathBuf)> {
+    for d in dirs {
         for name in group {
             let file = Path::new(name).file_name().unwrap();
             for cand in [d.join(name), d.join(file)] {
@@ -158,4 +173,74 @@ fn find_bios_near<'a>(rom: &Path, group: &[&'a str]) -> Option<(&'a str, PathBuf
         }
     }
     None
+}
+
+fn prepare_syscard3(sysdir: &Path, dirs: &[PathBuf]) {
+    const NAME: &str = "syscard3.pce";
+    const CARD_SIZE: usize = 256 * 1024;
+    const HEADER_SIZE: usize = 512;
+    const CARD_CRC: u32 = 0x6d9a73ef;
+    let dst = sysdir.join(NAME);
+    let candidates = std::iter::once(dst.clone()).chain(dirs.iter().map(|d| d.join(NAME)));
+    for source in candidates {
+        let Ok(file) = File::open(&source) else { continue };
+        let mut data = Vec::new();
+        if file.take((CARD_SIZE + HEADER_SIZE + 1) as u64).read_to_end(&mut data).is_err() {
+            continue;
+        }
+        let card = match data.len() {
+            CARD_SIZE => &data[..],
+            n if n == CARD_SIZE + HEADER_SIZE => &data[HEADER_SIZE..],
+            _ => continue,
+        };
+        if crc32fast::hash(card) != CARD_CRC {
+            continue;
+        }
+        if source != dst || data.len() != CARD_SIZE {
+            match fs::write(&dst, card) {
+                Ok(()) => log::info!("System Card 3 preparado de {}", source.display()),
+                Err(e) => log::warn!("falha preparando System Card 3 de {}: {e}", source.display()),
+            }
+        }
+        return;
+    }
+    log::warn!("System Card 3 de PC Engine CD ausente ou com checksum inesperado");
+}
+
+fn prepare_neocd_archive(sysdir: &Path, dirs: &[PathBuf]) {
+    let target = sysdir.join("neocd");
+    let candidates = std::iter::once(target.join("neocdz.zip")).chain(
+        dirs.iter().flat_map(|d| [d.join("neocd/neocdz.zip"), d.join("neocdz.zip")]),
+    );
+    for source in candidates {
+        let Ok(file) = File::open(&source) else { continue };
+        let Ok(mut archive) = zip::ZipArchive::new(BufReader::new(file)) else { continue };
+        let required = [("neocd.bin", 524_288, 0xdf9de490), ("000-lo.lo", 131_072, 0x5a86cff2)];
+        let mut files = Vec::new();
+        for (name, size, crc) in required {
+            let Ok(entry) = archive.by_name(name) else { break };
+            let mut data = Vec::new();
+            if entry.size() != size
+                || entry.take(size + 1).read_to_end(&mut data).is_err()
+                || crc32fast::hash(&data) != crc
+            {
+                break;
+            }
+            files.push((name, data));
+        }
+        if files.len() != required.len() {
+            continue;
+        }
+        let result = fs::create_dir_all(&target).and_then(|()| {
+            files.into_iter().try_for_each(|(name, data)| {
+                let dst = target.join(name);
+                if dst.is_file() { Ok(()) } else { fs::write(dst, data) }
+            })
+        });
+        match result {
+            Ok(()) => log::info!("BIOS de Neo Geo CD extraída de {}", source.display()),
+            Err(e) => log::warn!("falha preparando BIOS de Neo Geo CD de {}: {e}", source.display()),
+        }
+        return;
+    }
 }

@@ -207,8 +207,16 @@ pub fn scan_plan(cfg: &Config) -> Vec<(System, Vec<PathBuf>)> {
     }
     for info in SYSTEMS {
         let mut dirs: Vec<PathBuf> = cfg.folders.get(info.id).cloned().unwrap_or_default();
+        if info.sys == System::PcEngineCd {
+            for d in cfg.folders.get("pcengine").into_iter().flatten() {
+                if !dirs.contains(d) {
+                    dirs.push(d.clone());
+                }
+            }
+        }
         for root in &roots {
-            for f in info.folders {
+            let legacy = (info.sys == System::PcEngineCd).then_some(&"pcengine");
+            for f in info.folders.iter().chain(legacy) {
                 let d = root.join(f);
                 if d.is_dir() && !dirs.contains(&d) {
                     dirs.push(d);
@@ -278,6 +286,9 @@ fn scan_system(sys: System, dirs: &[PathBuf]) -> Vec<Game> {
             }
             let e = ext(&f);
             if !info.exts.contains(&e.as_str()) || NOT_GAMES.contains(&e.as_str()) {
+                continue;
+            }
+            if sys == System::Xbox360 && e.is_empty() && crate::detect::detect(&f).is_err() {
                 continue;
             }
             let mut stem = f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();

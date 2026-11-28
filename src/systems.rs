@@ -32,7 +32,9 @@ pub enum System {
     Dos,
     Arcade,
     Xbox,
+    Xbox360,
     PcEngine,
+    PcEngineCd,
     Atari2600,
 }
 
@@ -136,8 +138,11 @@ pub static SYSTEMS: &[SystemInfo] = &[
         exts: &["zip", "7z"], folders: &["arcade", "fbneo", "fba", "mame", "cps1", "cps2", "cps3"],
         color: [200, 40, 160], color2: [60, 10, 50], primary: false },
     SystemInfo { sys: PcEngine, id: "pcengine", name: "PC Engine", maker: "NEC", year: 1987, core: "mednafen_pce",
-        exts: &["pce", "sgx", "cue", "chd", "ccd", "zip", "7z"],
-        folders: &["pcengine", "pcenginecd", "supergrafx", "tg16", "tg-cd", "turbografx", "turbografx16", "turbografx-16", "pce"],
+        exts: &["pce", "sgx", "zip", "7z"],
+        folders: &["pcengine", "supergrafx", "tg16", "turbografx", "turbografx16", "turbografx-16", "pce"],
+        color: [236, 96, 44], color2: [72, 26, 12], primary: false },
+    SystemInfo { sys: PcEngineCd, id: "pcenginecd", name: "PC Engine CD", maker: "NEC", year: 1988, core: "mednafen_pce",
+        exts: &["cue", "chd", "ccd", "iso", "m3u"], folders: &["pcenginecd", "pc engine cd", "tg-cd", "turbografxcd"],
         color: [236, 96, 44], color2: [72, 26, 12], primary: false },
     SystemInfo { sys: Atari2600, id: "atari2600", name: "Atari 2600", maker: "Atari", year: 1977, core: "stella",
         exts: &["a26", "bin", "zip", "7z"], folders: &["atari2600", "atari 2600", "a2600", "2600"],
@@ -146,6 +151,9 @@ pub static SYSTEMS: &[SystemInfo] = &[
     SystemInfo { sys: Xbox, id: "xbox", name: "Xbox", maker: "Microsoft", year: 2001, core: "xbox",
         exts: &["iso", "xiso"], folders: &["xbox"],
         color: [16, 124, 16], color2: [6, 36, 8], primary: false },
+    SystemInfo { sys: Xbox360, id: "xbox360", name: "Xbox 360", maker: "Microsoft", year: 2005, core: "xbox360",
+        exts: &["iso", "xex", "zar", "m3u", ""], folders: &["xbox360", "xbox 360"],
+        color: [108, 157, 36], color2: [37, 55, 14], primary: false },
 ];
 
 impl System {
@@ -154,6 +162,9 @@ impl System {
     }
     pub fn from_id(id: &str) -> Option<System> {
         SYSTEMS.iter().find(|s| s.id.eq_ignore_ascii_case(id)).map(|s| s.sys)
+    }
+    pub fn storage_id(self) -> &'static str {
+        if self == PcEngineCd { PcEngine.info().id } else { self.info().id }
     }
     pub fn all() -> impl Iterator<Item = System> {
         SYSTEMS.iter().map(|s| s.sys)

@@ -291,7 +291,7 @@ pub fn presets_for(core: &str) -> HashMap<String, String> {
         "opera" => &[("opera_bios", "panafz10.bin"), ("opera_high_resolution", "disabled")],
         "puae" => &[("puae_use_whdload", "files"), ("puae_use_whdload_prefs", "both"), ("puae_kickstart", "auto"), ("puae_model", "auto")],
         "bluemsx" => &[("bluemsx_msxtype", "Auto")],
-        "fbneo" => &[("fbneo-neogeo-mode", "UNIBIOS")],
+        "fbneo" => &[("fbneo-neogeo-mode", "UNIBIOS"), ("fbneo-diagnostic-input", "None")],
         "geolith" => &[("geolith_system_type", "mvs")],
         "ppsspp" => &[("ppsspp_internal_resolution", "1440x816"), ("ppsspp_fast_memory", "enabled")],
         "virtualjaguar" => &[("virtualjaguar_usefastblitter", "disabled")],

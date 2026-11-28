@@ -7,7 +7,7 @@
 
 use crate::systems::{system_from_folders, System};
 use anyhow::{anyhow, bail, Context, Result};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -75,7 +75,8 @@ pub fn detect(path: &Path) -> Result<Detection> {
         "m3u" => {
             let first = m3u_first(&path)?;
             let d = detect(&first)?;
-            (d.system, format!("m3u -> {}", d.reason), Content::File(path.clone()))
+            let content = if d.system == System::Xbox360 { d.content } else { Content::File(path.clone()) };
+            (d.system, format!("m3u -> {}", d.reason), content)
         }
         "cue" => {
             let (s, r) = detect_cue(&path, hint)?;
@@ -99,7 +100,7 @@ pub fn detect(path: &Path) -> Result<Detection> {
             };
             (s, format!(".{ext} compactado"), Content::File(path.clone()))
         }
-        "iso" | "img" | "bin" | "mdf" | "ccd" => {
+        "iso" | "xiso" | "img" | "bin" | "mdf" | "ccd" => {
             let (s, r) = detect_image(&path, &ext, hint)?;
             (s, r, Content::File(path.clone()))
         }
@@ -108,6 +109,9 @@ pub fn detect(path: &Path) -> Result<Detection> {
             (s, r, Content::File(path.clone()))
         }
     };
+    let sys = if sys == System::PcEngine && matches!(ext.as_str(), "cue" | "ccd" | "chd" | "iso" | "m3u" | "img") {
+        System::PcEngineCd
+    } else { sys };
     let core = core_for(sys, &path, &content);
     Ok(Detection { system: sys, core, content, source: path, reason })
 }
@@ -130,6 +134,12 @@ fn looks_32x_cd(path: &Path) -> bool {
 }
 
 fn detect_dir(path: &Path) -> Result<Detection> {
+    let xex = path.join("default.xex");
+    if xex.is_file() {
+        let mut detection = detect(&xex)?;
+        detection.source = path.to_path_buf();
+        return Ok(detection);
+    }
     // Pasta WHDLoad extraída (Amiga) ou pasta de jogo DOS.
     let mut has_slave = false;
     let mut has_exe = false;
@@ -207,6 +217,7 @@ pub(crate) fn by_unique_ext(ext: &str) -> Option<System> {
         "gdi" | "cdi" => System::Dreamcast,
         "elf" | "prx" => System::Psp,
         "xiso" => System::Xbox,
+        "xex" | "zar" => System::Xbox360,
         "pce" | "sgx" => System::PcEngine,
         "a26" => System::Atari2600,
         "exe" | "com" | "bat" | "dosz" => System::Dos,
@@ -356,6 +367,14 @@ fn detect_plain(path: &Path, ext: &str, hint: Option<System>) -> Result<(System,
         return Ok((s, format!("extensão .{ext}")));
     }
     let (d, size) = read_head(path, HEAD)?;
+    if ext.is_empty() {
+        if [b"LIVE", b"PIRS", b"CON "].iter().any(|magic| d.starts_with(*magic)) {
+            return Ok((System::Xbox360, "pacote STFS".into()));
+        }
+        if hint == Some(System::Xbox360) {
+            bail!("pacote de Xbox 360 não reconhecido: {}", path.display());
+        }
+    }
     if let Some((s, why)) = sniff_cart(&d, size) {
         let s = refine_with_hint(s, hint);
         return Ok((s, why.to_string()));
@@ -495,7 +514,7 @@ fn sniff_disc(src: &mut dyn SectorSource, hint: Option<System>) -> Option<(Syste
     // PC Engine CD: "PC Engine CD-ROM SYSTEM" no 2º setor da trilha de dados
     if let Ok(s1) = src.user_sector(1) {
         if s1[..128.min(s1.len())].windows(23).any(|w| w == b"PC Engine CD-ROM SYSTEM") {
-            return Some((System::PcEngine, "PC Engine CD-ROM SYSTEM".into()));
+            return Some((System::PcEngineCd, "PC Engine CD-ROM SYSTEM".into()));
         }
     }
     let pvd = src.user_sector(16).ok()?;
@@ -565,23 +584,53 @@ fn sniff_disc(src: &mut dyn SectorSource, hint: Option<System>) -> Option<(Syste
     None
 }
 
-/// ISO de Xbox (XDVDFS): "MICROSOFT*XBOX*MEDIA" no setor 32 — também nas
-/// imagens completas (redump), onde a partição de jogo começa em 0x18300000.
-fn is_xbox_iso(path: &Path) -> bool {
-    let Ok(mut f) = File::open(path) else { return false };
-    for base in [0u64, 0x1830_0000, 0x0FD9_0000, 0x0204_0000] {
-        if let Ok(b) = read_at(&mut f, base + 0x10000, 20) {
-            if b == b"MICROSOFT*XBOX*MEDIA" {
-                return true;
+/// As duas gerações usam XDVDFS. O executável na raiz separa XEX de XBE.
+fn xbox_disc_system(path: &Path, hint: Option<System>) -> Option<System> {
+    let mut f = File::open(path).ok()?;
+    for base in [0u64, 0x0FD9_0000, 0x1830_0000, 0x0208_0000, 0x0204_0000, 0x0002_0600, 0x0000_FB20] {
+        let header = read_at(&mut f, base + 0x10000, 28).ok()?;
+        if header.len() < 28 || &header[..20] != b"MICROSOFT*XBOX*MEDIA" {
+            continue;
+        }
+        let sector = u32::from_le_bytes(header[20..24].try_into().unwrap());
+        let size = u32::from_le_bytes(header[24..28].try_into().unwrap()) as usize;
+        if size > 0 && size <= 1024 * 1024 {
+            let root = read_at(&mut f, base + u64::from(sector) * 2048, size).ok()?;
+            let mut pending = vec![0usize];
+            let mut seen = HashSet::new();
+            while let Some(offset) = pending.pop() {
+                if !seen.insert(offset) {
+                    continue;
+                }
+                let Some(entry) = root.get(offset..offset + 14) else { continue };
+                let len = usize::from(entry[13]);
+                if let Some(name) = root.get(offset + 14..offset + 14 + len) {
+                    if entry[12] & 0x10 == 0 {
+                        if name.eq_ignore_ascii_case(b"default.xex") { return Some(System::Xbox360); }
+                        if name.eq_ignore_ascii_case(b"default.xbe") { return Some(System::Xbox); }
+                    }
+                }
+                for pos in [0, 2] {
+                    let child = u16::from_le_bytes([entry[pos], entry[pos + 1]]);
+                    if child != 0 {
+                        pending.push(usize::from(child) * 4);
+                    }
+                }
             }
         }
+        return Some(if hint == Some(System::Xbox360) { System::Xbox360 } else { System::Xbox });
     }
-    false
+    None
 }
 
 fn detect_image(path: &Path, ext: &str, hint: Option<System>) -> Result<(System, String)> {
-    if (ext == "iso" || ext == "xiso") && is_xbox_iso(path) {
-        return Ok((System::Xbox, "XDVDFS (Xbox)".into()));
+    if matches!(ext, "iso" | "xiso") {
+        if let Some(system) = xbox_disc_system(path, hint) {
+            return Ok((system, format!("XDVDFS ({})", system.info().name)));
+        }
+        if ext == "xiso" {
+            return Ok((hint.filter(|s| *s == System::Xbox360).unwrap_or(System::Xbox), ".xiso".into()));
+        }
     }
     // .ccd/.mdf: a imagem real é .img/.mdf ao lado
     let img = if ext == "ccd" { path.with_extension("img") } else { path.to_path_buf() };
@@ -804,7 +853,14 @@ pub fn m3u_first(path: &Path) -> Result<PathBuf> {
             continue;
         }
         let p = Path::new(l);
-        return Ok(if p.is_absolute() { p.to_path_buf() } else { dir.join(p) });
+        let resolved = if p.is_absolute() { p.to_path_buf() } else { dir.join(p) };
+        if !p.is_absolute() && p.has_root() && !resolved.is_file() {
+            let sibling = dir.join(l.trim_start_matches(['\\', '/']));
+            if sibling.is_file() {
+                return Ok(sibling);
+            }
+        }
+        return Ok(resolved);
     }
     bail!("m3u vazio: {}", path.display())
 }

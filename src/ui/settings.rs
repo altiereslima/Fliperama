@@ -66,8 +66,7 @@ impl SettingsState {
                 _ => 1,
             };
             match nav {
-                Nav::Up => self.sel = self.sel.saturating_sub(1),
-                Nav::Down => self.sel = (self.sel + 1).min(n - 1),
+                Nav::Up | Nav::Down => self.sel = nav.step_in_list(self.sel, n),
                 Nav::Back => return SettingsResult::Close,
                 Nav::Left | Nav::Right | Nav::Accept => {
                     let changed = match ROWS[self.sel] {
@@ -240,8 +239,7 @@ impl FoldersState {
                 let n = 1 + SYSTEMS.len();
                 for nav in navs {
                     match nav {
-                        Nav::Up => self.sel = self.sel.saturating_sub(1),
-                        Nav::Down => self.sel = (self.sel + 1).min(n - 1),
+                        Nav::Up | Nav::Down => self.sel = nav.step_in_list(self.sel, n),
                         Nav::Back => return FoldersResult::Close,
                         Nav::Accept => {
                             self.top_sel = self.sel;
@@ -293,8 +291,7 @@ impl FoldersState {
                 let mut res = FoldersResult::None;
                 for nav in navs {
                     match nav {
-                        Nav::Up => self.sel = self.sel.saturating_sub(1),
-                        Nav::Down => self.sel = (self.sel + 1).min(n - 1),
+                        Nav::Up | Nav::Down => self.sel = nav.step_in_list(self.sel, n),
                         Nav::Back => {
                             self.level = Level::Top;
                             self.sel = self.top_sel;

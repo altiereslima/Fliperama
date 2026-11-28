@@ -125,11 +125,15 @@ impl BrowserState {
     }
 
     pub fn frame(&mut self, p: &egui::Painter, m: &Metrics, cfg: &Config, navs: &[Nav], ctx: &egui::Context) -> BrowserResult {
-        let n = self.entries.len();
+        let mut wrapped = false;
         for nav in navs {
+            let n = self.entries.len();
             match nav {
-                Nav::Up => self.sel = self.sel.saturating_sub(1),
-                Nav::Down => self.sel = (self.sel + 1).min(n.saturating_sub(1)),
+                Nav::Up | Nav::Down => {
+                    let next = nav.step_in_list(self.sel, n);
+                    wrapped |= self.sel.abs_diff(next) > 1;
+                    self.sel = next;
+                }
                 Nav::Left | Nav::PageLeft => self.sel = self.sel.saturating_sub(10),
                 Nav::Right | Nav::PageRight => self.sel = (self.sel + 10).min(n.saturating_sub(1)),
                 Nav::ActionX => {
@@ -192,7 +196,7 @@ impl BrowserState {
             let visible = (list.height() / row_h).floor().max(1.0);
             let target = (self.sel as f32 - (visible / 2.0 - 0.5)).clamp(0.0, (n as f32 - visible).max(0.0)) * row_h;
             let id = egui::Id::new(("br", path.clone()));
-            let scroll = ctx.animate_value_with_time(id, target, 0.16);
+            let scroll = ctx.animate_value_with_time(id, target, if wrapped { 0.0 } else { 0.16 });
             let pl = p.with_clip_rect(list.expand2(vec2(m.px(20.0), 0.0)));
             let first = ((scroll / row_h).floor().max(0.0) as usize).min(n - 1);
             for i in first..(first + visible as usize + 2).min(n) {

@@ -122,7 +122,7 @@ impl Config {
                 "amiga" => &["amiga500", "amiga1200", "amigacd32"],
                 "msx" => &["msx1"],
                 "arcade" => &["fbneo"],
-                "pcengine" => &["pcengine", "pcenginecd", "supergrafx"],
+                "pcengine" => &["pcengine", "supergrafx"],
                 _ => &info.folders[..1],
             };
             for n in names {
@@ -140,7 +140,8 @@ impl Config {
 
     pub fn remap_for(&self, system_id: &str) -> crate::input::Remap {
         let mut r = crate::input::DEFAULT_REMAP;
-        if let Some(v) = self.controls.get(system_id) {
+        let legacy_id = crate::systems::System::from_id(system_id).map_or(system_id, |s| s.storage_id());
+        if let Some(v) = self.controls.get(system_id).or_else(|| self.controls.get(legacy_id)) {
             for (i, x) in v.iter().take(r.len()).enumerate() {
                 r[i] = *x;
             }
@@ -157,7 +158,9 @@ impl Config {
     }
 
     pub fn stick_remap_for(&self, system_id: &str) -> crate::input::StickRemap {
-        self.stick_controls.get(system_id).copied().unwrap_or(crate::input::DEFAULT_STICK_REMAP)
+        let legacy_id = crate::systems::System::from_id(system_id).map_or(system_id, |s| s.storage_id());
+        self.stick_controls.get(system_id).or_else(|| self.stick_controls.get(legacy_id))
+            .copied().unwrap_or(crate::input::DEFAULT_STICK_REMAP)
     }
 
     pub fn set_stick_remap(&mut self, system_id: &str, map: &crate::input::StickRemap) {

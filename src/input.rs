@@ -116,6 +116,33 @@ pub enum Nav {
     Select,
 }
 
+impl Nav {
+    pub fn step_in_list(self, selection: usize, len: usize) -> usize {
+        let last = len.saturating_sub(1);
+        let selection = selection.min(last);
+        match self {
+            Nav::Up if selection == 0 => last,
+            Nav::Up => selection - 1,
+            Nav::Down if selection == last => 0,
+            Nav::Down => selection + 1,
+            _ => selection,
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn vertical_navigation_wraps_at_each_end_of_a_list() {
+    assert_eq!(Nav::Up.step_in_list(0, 9), 8);
+    assert_eq!(Nav::Down.step_in_list(8, 9), 0);
+    assert_eq!(Nav::Up.step_in_list(4, 9), 3);
+    assert_eq!(Nav::Down.step_in_list(4, 9), 5);
+    for len in [0, 1] {
+        assert_eq!(Nav::Up.step_in_list(0, len), 0);
+        assert_eq!(Nav::Down.step_in_list(0, len), 0);
+    }
+}
+
 struct Repeat {
     nav: Nav,
     next: Instant,

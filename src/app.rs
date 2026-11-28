@@ -34,11 +34,12 @@ pub enum Mode {
     Shot(PathBuf, Vec<String>),
 }
 
-/// Roteiro de captura: `nav:Down`, `wait:N`, `shot:nome`, `launch:caminho`, `run:N`, `fps`.
+/// Roteiro de captura: `nav:Down`, `pad:Start`, `wait:N`, `shot:nome`, `launch:caminho`, `run:N`, `fps`.
 pub struct ShotState {
     dir: PathBuf,
     script: std::collections::VecDeque<String>,
     wait: u32,
+    pad_buttons: u16,
     fbo: glow::Framebuffer,
     w: u32,
     h: u32,
@@ -291,7 +292,7 @@ impl App {
         // 2D: analógico também move o direcional
         self.input.stick_to_dpad = !matches!(
             det.system,
-            crate::systems::System::N64 | crate::systems::System::Playstation | crate::systems::System::Playstation2 | crate::systems::System::Psp | crate::systems::System::Dreamcast | crate::systems::System::Saturn
+            crate::systems::System::N64 | crate::systems::System::Playstation | crate::systems::System::Playstation2 | crate::systems::System::Psp | crate::systems::System::Dreamcast | crate::systems::System::Saturn | crate::systems::System::Xbox360
         );
         let fps = rt.fps();
         let remap = self.config.remap_for(det.system.info().id);
@@ -481,6 +482,9 @@ impl App {
                 for p in 0..crate::input::MAX_PORTS {
                     s.rt.pads[p] = self.input.pad(p, &s.remap, &s.stick_remap);
                 }
+                if let Some(sh) = &self.shot {
+                    s.rt.pads[0].buttons |= sh.pad_buttons;
+                }
                 s.rt.run_frame();
                 if s.rt.shutdown {
                     self.quit_game_requested();
@@ -576,6 +580,7 @@ impl App {
             sh.wait -= 1;
             return None;
         }
+        sh.pad_buttons = 0;
         let Some(cmd) = sh.script.pop_front() else {
             self.quit = true;
             return None;
@@ -584,6 +589,24 @@ impl App {
         match k.as_str() {
             "wait" => sh.wait = v.parse().unwrap_or(10),
             "shot" => return Some(v),
+            "pad" => {
+                use crate::libretro::ffi::*;
+                let button = match v.as_str() {
+                    "Start" => JOYPAD_START,
+                    "Select" => JOYPAD_SELECT,
+                    "A" => JOYPAD_A,
+                    "B" => JOYPAD_B,
+                    "X" => JOYPAD_X,
+                    "Y" => JOYPAD_Y,
+                    "Up" => JOYPAD_UP,
+                    "Down" => JOYPAD_DOWN,
+                    "Left" => JOYPAD_LEFT,
+                    "Right" => JOYPAD_RIGHT,
+                    _ => return None,
+                };
+                sh.pad_buttons = 1 << button;
+                sh.wait = 3;
+            }
             "nav" => {
                 let n = match v.as_str() {
                     "Up" => Nav::Up,
@@ -719,7 +742,7 @@ fn save_dir_for(det: &Detection) -> PathBuf {
             return dir.to_path_buf();
         }
     }
-    paths::saves_dir(det.system.info().id)
+    paths::saves_dir(det.system.storage_id())
 }
 
 /// O quadro tem conteúdo visível (não é tela preta/uniforme)?
@@ -807,7 +830,7 @@ impl ApplicationHandler for App {
                         g.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
                         g.gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
                         g.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-                        self.shot = Some(ShotState { dir: dir.clone(), script: script.into_iter().collect(), wait: 20, fbo, w, h });
+                        self.shot = Some(ShotState { dir: dir.clone(), script: script.into_iter().collect(), wait: 20, pad_buttons: 0, fbo, w, h });
                     }
                 }
                 self.mode = Mode::Shot(dir, Vec::new());

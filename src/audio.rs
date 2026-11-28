@@ -188,7 +188,9 @@ impl AudioOut {
             sh.ring.push(a[1] + (b[1] - a[1]) * t);
             pos += ratio;
         }
-        self.frac = pos - frames as f64;
+        // Quando a fila enche, o restante do bloco é descartado. Carregue
+        // apenas a fase da interpolação, sem voltar a amostras descartadas.
+        self.frac = (pos - frames as f64).max(0.0);
         self.last = at(frames as isize - 1);
     }
 
@@ -216,5 +218,32 @@ fn fill<T: Copy>(sh: &Shared, out: &mut [T], channels: usize, conv: impl Fn(f32)
     }
     if under {
         sh.underruns.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_resumes_after_a_full_output_buffer_drops_a_block() {
+        let shared = Arc::new(Shared {
+            ring: Ring::new(9),
+            volume: AtomicU32::new(1.0_f32.to_bits()),
+            muted: AtomicBool::new(false),
+            underruns: AtomicUsize::new(0),
+        });
+        let mut audio = AudioOut::null();
+        audio.shared = Some(shared.clone());
+        audio.enabled = true;
+
+        audio.push(&[1000; 8]);
+        audio.push(&[0; 32]);
+        let mut output = [0.0; 8];
+        fill(&shared, &mut output, 2, |sample| sample);
+
+        audio.push(&[16384; 8]);
+        fill(&shared, &mut output, 2, |sample| sample);
+        assert_eq!(&output[2..], &[0.5; 6]);
     }
 }
