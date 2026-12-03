@@ -118,6 +118,12 @@ impl Library {
     pub fn find(&self, p: &Path) -> Option<&Game> {
         self.systems.values().flat_map(|v| v.iter()).find(|g| g.path == p)
     }
+
+    pub fn refresh_catalog_game(&mut self, system: System, path: &Path) {
+        if let Some(game) = self.systems.get_mut(&system).and_then(|games| games.iter_mut().find(|game| game.path == path)) {
+            apply_catalog(game, system, &crate::paths::data_dir().join("catalogo"));
+        }
+    }
 }
 
 // ---- cache da biblioteca (abre o menu já com todos os jogos) ----
@@ -333,27 +339,30 @@ fn scan_system(sys: System, dirs: &[PathBuf]) -> Vec<Game> {
     let media_root = crate::paths::data_dir().join("catalogo");
     if media_root.join(info.id).is_dir() {
         for game in &mut games {
-            let dir = crate::scrape::media_dir(&media_root, sys, &game.path);
-            let files = crate::scrape::ARTWORKS.map(|(_, file, _)| {
-                let path = dir.join(file);
-                path.is_file().then_some(path)
-            });
-            let [cover, snapshot, title_art] = files;
-            if game.image.as_ref().is_none_or(|file| !file.is_file()) {
-                game.image = cover;
-            }
-            game.artwork = [snapshot, title_art];
-            let metadata = crate::scrape::metadata(&dir);
-            for (current, found) in [
-                (&mut game.year, metadata.year), (&mut game.developer, metadata.developer),
-                (&mut game.genre, metadata.genre), (&mut game.players, metadata.players),
-            ] {
-                if current.is_empty() { *current = found; }
-            }
+            apply_catalog(game, sys, &media_root);
         }
     }
     sort_games(&mut games);
     games
+}
+
+fn apply_catalog(game: &mut Game, system: System, media_root: &Path) {
+    let dir = crate::scrape::media_dir(media_root, system, &game.path);
+    let [cover, snapshot, title_art] = crate::scrape::ARTWORKS.map(|(_, file, _)| {
+        let path = dir.join(file);
+        path.is_file().then_some(path)
+    });
+    if game.image.as_ref().is_none_or(|file| !file.is_file()) {
+        game.image = cover;
+    }
+    game.artwork = [snapshot, title_art];
+    let metadata = crate::scrape::metadata(&dir);
+    for (current, found) in [
+        (&mut game.year, metadata.year), (&mut game.developer, metadata.developer),
+        (&mut game.genre, metadata.genre), (&mut game.players, metadata.players),
+    ] {
+        if current.trim().is_empty() { *current = found; }
+    }
 }
 
 fn alphabetical_title(title: &str) -> &str {
@@ -609,6 +618,13 @@ pub struct Images {
     order: Vec<PathBuf>,
 }
 
+fn read_artwork(path: &Path) -> Option<egui::ColorImage> {
+    let image = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    let image = if image.width() > 640 || image.height() > 640 { image.thumbnail(640, 640) } else { image };
+    let rgba = image.to_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
+}
+
 impl Images {
     pub fn new() -> Images {
         let (tx, rx_req) = unbounded::<PathBuf>();
@@ -620,12 +636,8 @@ impl Images {
                 .name(format!("imagens-{i}"))
                 .spawn(move || {
                     while let Ok(p) = rx_req.recv() {
-                        let img = image::open(&p).ok().map(|i| {
-                            let i = if i.width() > 640 || i.height() > 640 { i.thumbnail(640, 640) } else { i };
-                            let rgba = i.to_rgba8();
-                            egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw())
-                        });
-                        let _ = tx_res.send((p, img));
+                        let image = read_artwork(&p);
+                        let _ = tx_res.send((p, image));
                     }
                 })
                 .ok();
@@ -655,5 +667,22 @@ impl Images {
             let _ = self.tx.send(p.to_path_buf());
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod artwork_tests {
+    use super::*;
+
+    #[test]
+    fn reads_png_artwork_named_as_jpeg() {
+        let path = std::env::temp_dir().join(format!("fliperama-artwork-{}.jpg", std::process::id()));
+        let expected = image::RgbImage::from_pixel(2, 1, image::Rgb([23, 108, 194]));
+        expected.save_with_format(&path, image::ImageFormat::Png).unwrap();
+        let actual = read_artwork(&path);
+        std::fs::remove_file(path).unwrap();
+        let actual = actual.expect("a extensão diverge, mas os dados são PNG");
+        assert_eq!(actual.size, [2, 1]);
+        assert_eq!(actual.pixels[0], egui::Color32::from_rgb(23, 108, 194));
     }
 }

@@ -5,6 +5,7 @@
 
 use crate::i18n::{text as localized, tr};
 pub mod browser;
+mod catalog;
 pub mod library;
 pub mod overlay;
 pub mod pad;
@@ -12,6 +13,7 @@ pub mod settings;
 pub mod theme;
 pub mod sprites;
 pub mod widgets;
+mod xbox;
 
 use crate::app::Session;
 use crate::config::Config;
@@ -31,6 +33,8 @@ pub enum Action {
     SaveConfig,
     ToggleFullscreen,
     Repace,
+    OpenCoreConfig,
+    XboxManage(PathBuf, Option<PathBuf>, crate::xbox_content::Reply),
 }
 
 // Ícones (Segoe Fluent Icons)
@@ -88,6 +92,8 @@ pub enum Screen {
     Browser(browser::BrowserState),
     Folders(settings::FoldersState),
     Settings(settings::SettingsState),
+    Catalog(catalog::State),
+    XboxContent(xbox::State),
 }
 
 struct HomeState {
@@ -110,7 +116,8 @@ pub struct Ui {
     tint: (Color32, Color32),
     t0: Instant,
     scanned_once: bool,
-    scrape: Option<crate::scrape::Job>,
+    scrape: Option<catalog::Active>,
+    scrape_result: Option<(catalog::Scope, crate::scrape::Progress)>,
     sprites: Option<sprites::Sprites>,
     /// Selo "que sistema é este" mostrado por 2 s ao abrir um jogo.
     badge: Option<(System, Instant)>,
@@ -143,6 +150,10 @@ fn abbrev(s: System) -> &'static str {
         Dreamcast => "DC",
         Playstation2 => "PS2",
         Psp => "PSP",
+        NeoGeoPocket => "NGP",
+        NeoGeoPocketColor => "NGPC",
+        PhilipsCdI => "CD-i",
+        GameCube => "GC",
         Amiga => "AMIGA",
         Msx => "MSX",
         Msx2 => "MSX2",
@@ -154,6 +165,7 @@ fn abbrev(s: System) -> &'static str {
         PcEngine => "PCE",
         PcEngineCd => "PCE CD",
         Atari2600 => "2600",
+        Zeebo => "Zeebo",
     }
 }
 
@@ -199,6 +211,7 @@ impl Ui {
             t0: Instant::now(),
             scanned_once: false,
             scrape: None,
+            scrape_result: None,
             sprites: None,
             badge: None,
         }
@@ -274,15 +287,29 @@ impl Ui {
         } else {
             navs
         };
-        if self.lib.poll() {
+        let scanned = self.lib.poll();
+        let mut catalog_changed = false;
+        if scanned {
             self.scanned_once = true;
         }
-        if let Some(job) = &mut self.scrape {
-            job.poll();
-            let progress = job.progress;
+        if let Some(search) = &mut self.scrape {
+            search.job.poll();
+            let progress = search.job.progress;
             if progress.done {
+                if progress.updated > 0 {
+                    if let catalog::Scope::Game(system, path) = &search.scope {
+                        if !self.lib.scanning {
+                            self.lib.refresh_catalog_game(*system, path);
+                            catalog_changed = true;
+                        } else {
+                            self.lib.rescan(cfg);
+                        }
+                    } else {
+                        self.lib.rescan(cfg);
+                    }
+                }
+                self.scrape_result = Some((search.scope.clone(), progress));
                 self.scrape = None;
-                if progress.updated > 0 { self.lib.rescan(cfg); }
                 let message = if progress.cancelled {
                     crate::i18n::text("Busca cancelada. Jogos atualizados: {}", &[&progress.updated])
                 } else if progress.errors > 0 {
@@ -307,7 +334,7 @@ impl Ui {
 
         // Abrindo… (um quadro de carregamento antes da carga pesada)
         if self.sprites.is_none() {
-            self.sprites = sprites::Sprites::load(&ctx);
+            self.sprites = sprites::Sprites::load(&ctx, cfg.zeebo_icon_sheet.as_deref());
         }
         if let Some((path, title, color, frames, sys)) = self.pending_launch.as_mut() {
             *frames += 1;
@@ -427,8 +454,7 @@ impl Ui {
                 }
             }
             Screen::Settings(s) => {
-                let progress = self.scrape.as_ref().map(|job| job.progress);
-                let r = s.frame(&painter, &m, cfg, navs, progress);
+                let r = s.frame(&painter, &m, cfg, navs);
                 match r {
                     settings::SettingsResult::None => {}
                     settings::SettingsResult::Close => keep = false,
@@ -440,32 +466,35 @@ impl Ui {
                     }
                     settings::SettingsResult::Folders => push = Some(Screen::Folders(settings::FoldersState::new())),
                     settings::SettingsResult::Scrape => {
-                        if let Some(job) = &self.scrape {
-                            job.cancel();
-                            self.toast(crate::i18n::tr("Cancelando busca…"));
-                        } else if self.lib.scanning {
-                            self.toast(crate::i18n::tr("Aguarde a biblioteca terminar de carregar."));
-                        } else {
-                            let targets: Vec<_> = self.lib.systems.iter().flat_map(|(&system, games)| {
-                                games.iter().map(move |game| crate::scrape::Target {
-                                    system, path: game.path.clone(), name: game.name.clone(), cover: game.image.clone(),
-                                })
-                            }).collect();
-                            if targets.is_empty() {
-                                self.toast(crate::i18n::tr("Nenhum jogo na biblioteca."));
-                            } else {
-                                match crate::scrape::Job::start(targets) {
-                                    Ok(job) => self.scrape = Some(job),
-                                    Err(error) => {
-                                        log::warn!("catálogo: {error}");
-                                        self.toast(crate::i18n::tr("Não foi possível iniciar a busca."));
-                                    }
+                        push = Some(Screen::Catalog(catalog::State::new(catalog::Scope::Library)));
+                    }
+                }
+            }
+            Screen::Catalog(state) => {
+                match state.frame(&painter, &m, &self.lib, scanned || catalog_changed, navs, self.scrape.as_ref(), self.scrape_result.as_ref()) {
+                    catalog::Outcome::None => {}
+                    catalog::Outcome::Back => keep = false,
+                    catalog::Outcome::Cancel => {
+                        if let Some(search) = &self.scrape {
+                            search.job.cancel();
+                            self.toast(tr("Cancelando busca…"));
+                        }
+                    }
+                    catalog::Outcome::Start(items) => {
+                        let targets = state.scope.targets(&self.lib, items);
+                        if !targets.is_empty() {
+                            match crate::scrape::Job::start(targets) {
+                                Ok(job) => self.scrape = Some(catalog::Active { scope: state.scope.clone(), job }),
+                                Err(error) => {
+                                    log::warn!("catálogo: {error}");
+                                    self.toast(tr("Não foi possível iniciar a busca."));
                                 }
                             }
                         }
                     }
                 }
             }
+            Screen::XboxContent(state) => keep = state.frame(&painter, &m, cfg, navs, &mut out),
         }
         if keep {
             self.stack.push(scr);
@@ -516,6 +545,11 @@ impl Ui {
                 Nav::PageRight => h.col[h.row] = (h.col[h.row] + 5).min(rows_len[h.row].saturating_sub(1)),
                 Nav::ActionY => *push = Some(Screen::Browser(browser::BrowserState::open_game(cfg))),
                 Nav::Start => *push = Some(Screen::Settings(settings::SettingsState::new())),
+                Nav::Select if h.row == 1 => {
+                    if let Some(&system) = systems.get(h.col[1]) {
+                        *push = Some(Screen::Catalog(catalog::State::new(catalog::Scope::System(system))));
+                    }
+                }
                 Nav::Back => self.confirm = Some(Confirm { text: tr("Sair do Fliperama?").into(), yes: ConfirmAction::Quit, sel: 1 }),
                 Nav::Accept => match h.row {
                     0 => {
@@ -679,7 +713,9 @@ impl Ui {
             x += w + m.px(26.0);
         }
 
-        hints(p, m, &[("A", tr("Abrir")), ("Y", tr("Abrir jogo")), ("START", tr("Configurações")), ("B", tr("Sair"))]);
+        let mut actions = vec![("A", tr("Abrir")), ("Y", tr("Abrir jogo")), ("START", tr("Configurações")), ("B", tr("Sair"))];
+        if row == 1 { actions.insert(1, ("SELECT", tr("Capas do sistema"))); }
+        hints(p, m, &actions);
         let _ = out;
     }
 
@@ -709,7 +745,12 @@ impl Ui {
                 }
                 Nav::Left => g.sel = g.sel.saturating_sub(10),
                 Nav::Right => g.sel = (g.sel + 10).min(n.saturating_sub(1)),
-                Nav::Select => g.art = g.art.wrapping_add(1),
+                Nav::Start => g.art = g.art.wrapping_add(1),
+                Nav::Select => {
+                    if let Some(gm) = games.get(g.sel) {
+                        *push = Some(Screen::Catalog(catalog::State::new(catalog::Scope::Game(g.sys, gm.path.clone()))));
+                    }
+                }
                 Nav::ActionX => {
                     if let Some(gm) = games.get(g.sel) {
                         cfg.toggle_favorite(gm.path.clone());
@@ -723,6 +764,10 @@ impl Ui {
                     } else {
                         *push = Some(Screen::Folders(settings::FoldersState::for_system(g.sys)));
                     }
+                }
+                Nav::ActionY if g.sys == System::Xbox360 && n > 0 => {
+                    let game = &games[g.sel];
+                    *push = Some(Screen::XboxContent(xbox::State::new(game.path.clone(), game.name.clone())));
                 }
                 Nav::ActionY => *push = Some(Screen::Browser(browser::BrowserState::open_game(cfg))),
                 Nav::Back => keep = false,
@@ -787,14 +832,16 @@ impl Ui {
         let gallery: Vec<_> = images.zip(crate::scrape::ARTWORKS)
             .filter_map(|(image, (_, _, label))| image.map(|path| (path, label)))
             .collect();
-        if let Some((ip, label)) = gallery.get(g.art % gallery.len().max(1)) {
-            if let Some(tex) = self.images.get(ip) {
-                let [w, h] = tex.size();
-                let s = (img_r.width() / w as f32).min(img_r.height() / h as f32);
-                let dst = Rect::from_center_size(img_r.center(), vec2(w as f32 * s, h as f32 * s));
-                shadow(p, dst, m.px(16.0), m.px(26.0), 0.6);
-                image_rounded(p, &tex, dst, m.px(16.0), Color32::WHITE);
-            }
+        let artwork = (0..gallery.len()).find_map(|offset| {
+            let (path, label) = gallery[(g.art % gallery.len() + offset) % gallery.len()];
+            self.images.get(path).map(|texture| (texture, label))
+        });
+        if let Some((tex, label)) = artwork {
+            let [w, h] = tex.size();
+            let s = (img_r.width() / w as f32).min(img_r.height() / h as f32);
+            let dst = Rect::from_center_size(img_r.center(), vec2(w as f32 * s, h as f32 * s));
+            shadow(p, dst, m.px(16.0), m.px(26.0), 0.6);
+            image_rounded(p, &tex, dst, m.px(16.0), Color32::WHITE);
             if gallery.len() > 1 {
                 p.text(img_r.center_bottom(), Align2::CENTER_TOP, crate::i18n::tr(label), regular(m.px(16.0)), MUTED);
             }
@@ -836,8 +883,9 @@ impl Ui {
         } else {
             text_fit(p, pos2(panel.left(), y), Align2::LEFT_TOP, info.name, regular(m.px(21.0)), MUTED, panel.width());
         }
-        let mut actions = vec![("A", tr("Jogar")), ("X", tr("Favorito")), ("LB", tr("Letra anterior")), ("RB", tr("Próxima letra")), ("B", tr("Voltar"))];
-        if gallery.len() > 1 { actions.insert(2, ("SELECT", tr("Trocar imagem"))); }
+        let mut actions = vec![("A", tr("Jogar")), ("X", tr("Favorito")), ("SELECT", tr("Capas e informações")), ("LB", tr("Letra anterior")), ("RB", tr("Próxima letra")), ("B", tr("Voltar"))];
+        if g.sys == System::Xbox360 { actions.insert(3, ("Y", tr("Patches e atualizações"))); }
+        if gallery.len() > 1 { actions.insert(3, ("START", tr("Trocar imagem"))); }
         hints(p, m, &actions);
         keep
     }

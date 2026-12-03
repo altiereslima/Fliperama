@@ -16,6 +16,7 @@ mod logger;
 mod pack;
 mod paths;
 mod scrape;
+mod xbox_content;
 mod systems;
 mod ui;
 

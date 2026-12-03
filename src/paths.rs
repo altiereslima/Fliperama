@@ -4,6 +4,7 @@
 //! - Configuração e dados persistentes: `%APPDATA%\Fliperama`.
 //! - Cache de extração do core.bin (núcleos e BIOS): `%LOCALAPPDATA%\Fliperama`.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 pub fn exe_dir() -> PathBuf {
@@ -11,6 +12,53 @@ pub fn exe_dir() -> PathBuf {
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Cria as pastas no padrão Batocera na primeira abertura de cada instalação.
+pub fn create_roms_folders() {
+    const VERSION: u32 = 3;
+    let root = exe_dir().join("roms");
+    let marker = root.join(".fliperama-roms-initialized");
+    let initialized = fs::read_to_string(&marker)
+        .map_or(0, |value| value.trim().parse::<u32>().unwrap_or(1));
+    if initialized >= VERSION {
+        return;
+    }
+    if let Err(error) = fs::create_dir_all(&root) {
+        log::warn!("não foi possível criar {}: {error}", root.display());
+        return;
+    }
+
+    let mut complete = true;
+    for info in crate::systems::SYSTEMS {
+        use crate::systems::System::*;
+        if initialized == 1 && !matches!(info.sys, NeoGeoPocket | NeoGeoPocketColor | PhilipsCdI | GameCube | Zeebo) {
+            continue;
+        }
+        if initialized == 2 && info.sys != Zeebo {
+            continue;
+        }
+        let names: &[&str] = match info.id {
+            "amiga" => &["amiga500", "amiga1200", "amigacd32"],
+            "msx" => &["msx1"],
+            "arcade" => &["fbneo"],
+            "pcengine" => &["pcengine", "supergrafx"],
+            _ => &info.folders[..1],
+        };
+        for name in names {
+            let folder = root.join(name);
+            if let Err(error) = fs::create_dir_all(&folder) {
+                log::warn!("não foi possível criar {}: {error}", folder.display());
+                complete = false;
+            }
+        }
+    }
+    if complete {
+        match fs::write(&marker, VERSION.to_string()) {
+            Ok(()) => log::info!("pastas de jogos preparadas em {}", root.display()),
+            Err(error) => log::warn!("não foi possível registrar as pastas de jogos em {}: {error}", root.display()),
+        }
+    }
 }
 
 fn env_dir(var: &str, fallback: &str) -> PathBuf {

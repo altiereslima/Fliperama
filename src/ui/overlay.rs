@@ -7,7 +7,7 @@ use super::widgets::*;
 use super::*;
 use crate::app::Session;
 use crate::config::Config;
-use crate::gfx::{Filter, Scaling};
+use crate::gfx::{Filter, Framing, Scaling};
 use crate::input::{Input, Nav, DEFAULT_REMAP, DEFAULT_STICK_REMAP, PHYS_COUNT, UNMAPPED};
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, Rect};
 use std::path::PathBuf;
@@ -22,6 +22,8 @@ enum Page {
     Load,
     Options,
     Controls,
+    Framing,
+    XboxContent,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -31,8 +33,10 @@ enum Item {
     Load,
     Filter,
     Scaling,
+    Framing,
     Controls,
     Options,
+    XboxContent,
     Disc,
     Reset,
     Exit,
@@ -43,6 +47,7 @@ pub struct Overlay {
     sel: usize,
     slot: usize,
     opt_sel: usize,
+    opt_advanced: bool,
     ctl_sel: usize,
     ctl_keyboard: bool,
     /// Instante de início da captura de uma nova atribuição.
@@ -52,6 +57,7 @@ pub struct Overlay {
     ctl_stick_armed: bool,
     opened: Instant,
     confirm_exit: bool,
+    xbox_content: Option<super::xbox::State>,
 }
 
 fn state_path(s: &Session, slot: usize) -> PathBuf {
@@ -73,7 +79,7 @@ pub fn save_png(path: &PathBuf, w: u32, h: u32, rgba: Vec<u8>) {
 
 impl Overlay {
     pub fn new(_s: &mut Session) -> Overlay {
-        Overlay { page: Page::Main, sel: 0, slot: 0, opt_sel: 0, ctl_sel: 0, ctl_keyboard: false, ctl_capture: None, ctl_prev: 0, ctl_stick_armed: false, opened: Instant::now(), confirm_exit: false }
+        Overlay { page: Page::Main, sel: 0, slot: 0, opt_sel: 0, opt_advanced: false, ctl_sel: 0, ctl_keyboard: false, ctl_capture: None, ctl_prev: 0, ctl_stick_armed: false, opened: Instant::now(), confirm_exit: false, xbox_content: None }
     }
 
     /// Durante a troca: algum analógico foi empurrado (depois de voltar ao centro)?
@@ -97,9 +103,12 @@ impl Overlay {
     }
 
     fn items(s: &Session) -> Vec<Item> {
-        let mut v = vec![Item::Resume, Item::Save, Item::Load, Item::Filter, Item::Scaling, Item::Controls];
-        if s.rt.options.defs.iter().any(|d| d.visible) {
+        let mut v = vec![Item::Resume, Item::Save, Item::Load, Item::Filter, Item::Scaling, Item::Framing, Item::Controls];
+        if !s.rt.options.defs.is_empty() {
             v.push(Item::Options);
+        }
+        if s.det.system == System::Xbox360 {
+            v.push(Item::XboxContent);
         }
         if s.rt.disk_info().map(|(_, n)| n > 1).unwrap_or(false) {
             v.push(Item::Disc);
@@ -119,7 +128,47 @@ impl Overlay {
         let sysid = s.det.system.info().id.to_string();
         // ignora a primeira leitura (o mesmo botão que abriu o menu)
         let navs: &[Nav] = if self.opened.elapsed() < Duration::from_millis(120) { &[] } else { navs };
+        if self.page == Page::XboxContent {
+            p.rect_filled(m.screen, CornerRadius::ZERO, Color32::from_black_alpha(233));
+            if let Some(content) = &mut self.xbox_content {
+                if content.frame(p, m, cfg, navs, &mut out) {
+                    return (false, out);
+                }
+            }
+            self.xbox_content = None;
+            self.page = Page::Main;
+            return (false, out);
+        }
+        if self.page == Page::Framing {
+            let previous = s.rt.video.framing;
+            let mut framing = previous;
+            for nav in navs {
+                match nav {
+                    Nav::Left => framing.x -= 1,
+                    Nav::Right => framing.x += 1,
+                    Nav::Up => framing.y -= 1,
+                    Nav::Down => framing.y += 1,
+                    Nav::PageLeft => framing.zoom -= 2,
+                    Nav::PageRight => framing.zoom += 2,
+                    Nav::ActionX => framing = Framing::default(),
+                    Nav::Back => self.page = Page::Main,
+                    Nav::Menu => close = true,
+                    _ => {}
+                }
+            }
+            framing = framing.bounded();
+            if framing != previous {
+                s.rt.video.framing = framing;
+                cfg.set_framing(&s.det.source, framing);
+                out.push(Action::SaveConfig);
+            }
+            if !close && self.page == Page::Framing {
+                draw_framing(p, m, framing);
+            }
+            return (close, out);
+        }
         match self.page {
+            Page::XboxContent | Page::Framing => unreachable!(),
             Page::Main => {
                 for nav in navs {
                     if self.confirm_exit {
@@ -149,6 +198,7 @@ impl Overlay {
                             }
                             Item::Save if *nav == Nav::Accept => self.page = Page::Save,
                             Item::Load if *nav == Nav::Accept => self.page = Page::Load,
+                            Item::Framing if *nav == Nav::Accept => self.page = Page::Framing,
                             Item::Controls if *nav == Nav::Accept => {
                                 self.page = Page::Controls;
                                 self.ctl_sel = 0;
@@ -159,6 +209,10 @@ impl Overlay {
                             Item::Options if *nav == Nav::Accept => {
                                 self.page = Page::Options;
                                 self.opt_sel = 0;
+                            }
+                            Item::XboxContent if *nav == Nav::Accept => {
+                                self.xbox_content = Some(super::xbox::State::new(s.det.source.clone(), s.det.title()));
+                                self.page = Page::XboxContent;
                             }
                             Item::Filter => {
                                 let d = if dir == 0 { 1 } else { dir };
@@ -319,8 +373,10 @@ impl Overlay {
                 }
             }
             Page::Options => {
-                let vis: Vec<usize> = s.rt.options.defs.iter().enumerate().filter(|(_, d)| d.visible && d.values.len() > 1).map(|(i, _)| i).collect();
+                let has_native_config = matches!(s.det.core, "xbox" | "xbox360");
                 for nav in navs {
+                    let vis = option_indices(s, self.opt_advanced);
+                    self.opt_sel = self.opt_sel.min(vis.len().saturating_sub(1));
                     let dir = match nav {
                         Nav::Left => -1,
                         Nav::Right | Nav::Accept => 1,
@@ -330,11 +386,20 @@ impl Overlay {
                         Nav::Up | Nav::Down => self.opt_sel = nav.step_in_list(self.opt_sel, vis.len()),
                         Nav::PageLeft => self.opt_sel = self.opt_sel.saturating_sub(8),
                         Nav::PageRight => self.opt_sel = (self.opt_sel + 8).min(vis.len().saturating_sub(1)),
+                        Nav::ActionX if s.rt.options.defs.iter().any(|d| !d.visible) => {
+                            let selected = vis.get(self.opt_sel).copied();
+                            self.opt_advanced = !self.opt_advanced;
+                            self.opt_sel = option_indices(s, self.opt_advanced).iter().position(|i| Some(*i) == selected).unwrap_or(0);
+                        }
+                        Nav::Start if has_native_config => out.push(Action::OpenCoreConfig),
                         Nav::Back => self.page = Page::Main,
                         Nav::Menu => close = true,
                         Nav::Left | Nav::Right | Nav::Accept => {
                             if let Some(&di) = vis.get(self.opt_sel) {
                                 let d = &s.rt.options.defs[di];
+                                if !d.visible || d.values.len() < 2 {
+                                    continue;
+                                }
                                 let key = d.key.clone();
                                 let cur = s.rt.options.value(&key).unwrap_or_default();
                                 let i = d.values.iter().position(|(v, _)| *v == cur).unwrap_or(0) as i32;
@@ -342,6 +407,7 @@ impl Overlay {
                                 let nv = d.values[((i + dir).rem_euclid(n)) as usize].0.clone();
                                 s.rt.options.set(&key, &nv);
                                 s.rt.options_changed();
+                                s.rt.options.save();
                             }
                         }
                         _ => {}
@@ -366,6 +432,7 @@ impl Overlay {
         hgradient(p, Rect::from_min_size(pos2(left, top + m.px(92.0)), vec2(m.px(120.0), m.px(4.0))), rgb(info.color), ACCENT);
 
         match self.page {
+            Page::XboxContent | Page::Framing => {}
             Page::Main => {
                 let row_h = m.px(66.0);
                 for (i, it) in items.iter().enumerate() {
@@ -377,8 +444,10 @@ impl Overlay {
                         Item::Load => (IC_LOAD, tr("Carregar estado"), None),
                         Item::Filter => (IC_TV, tr("Filtro de tela"), Some(tr(s.rt.video.filter.label()).into())),
                         Item::Scaling => (IC_TV, tr("Escala"), Some(tr(s.rt.video.scaling.label()).into())),
+                        Item::Framing => (IC_TUNE, tr("Enquadramento"), Some(format!("{}%", s.rt.video.framing.zoom))),
                         Item::Controls => (IC_GAME, tr("Controles"), None),
                         Item::Options => (IC_TUNE, tr("Opções do sistema"), None),
+                        Item::XboxContent => (IC_SYNC, tr("Patches e atualizações"), None),
                         Item::Disc => (IC_DISC, tr("Disco"), s.rt.disk_info().map(|(c, n)| localized("{} de {}", &[&(c + 1), &n]))),
                         Item::Reset => (IC_RESET, tr("Reiniciar"), None),
                         Item::Exit => (IC_EXIT, tr("Sair do jogo"), None),
@@ -475,7 +544,7 @@ impl Overlay {
                 }
             }
             Page::Options => {
-                let vis: Vec<usize> = s.rt.options.defs.iter().enumerate().filter(|(_, d)| d.visible && d.values.len() > 1).map(|(i, _)| i).collect();
+                let vis = option_indices(s, self.opt_advanced);
                 p.text(pos2(left, top + m.px(130.0)), Align2::LEFT_TOP, tr("Opções do sistema"), bold(m.px(32.0)), TEXT);
                 let list = Rect::from_min_max(pos2(left - m.px(10.0), top + m.px(190.0)), pos2(left + m.px(1100.0), scr.bottom() - m.px(110.0)));
                 let row_h = m.px(58.0);
@@ -488,26 +557,89 @@ impl Overlay {
                     let cur = s.rt.options.value(&d.key).unwrap_or_default();
                     let label = d.values.iter().find(|(v, _)| *v == cur).map(|(_, label)| label.as_str()).unwrap_or(&cur);
                     let foc = if k == self.opt_sel { 1.0 } else { 0.0 };
-                    list_row_edit(p, m, r, tr(&d.desc), Some(tr(label)), foc, None);
+                    if d.visible && d.values.len() > 1 {
+                        list_row_edit(p, m, r, tr(&d.desc), Some(tr(label)), foc, None);
+                    } else {
+                        list_row(p, m, r, tr(&d.desc), Some(tr(label)), foc, None);
+                    }
                 }
                 if let Some(&di) = vis.get(self.opt_sel) {
                     let d = &s.rt.options.defs[di];
-                    if !d.info.is_empty() {
+                    let category = s.rt.options.categories.get(&d.category).map(String::as_str).unwrap_or_default();
+                    if !category.is_empty() || !d.info.is_empty() || !d.visible {
                         let panel = Rect::from_min_max(pos2(list.right() + m.px(40.0), list.top()), pos2(scr.right() - m.px(80.0), list.top() + m.px(360.0)));
                         if panel.width() > m.px(260.0) {
                             glass(p, m, panel);
-                            text_wrap(p, pos2(panel.left() + m.px(28.0), panel.top() + m.px(26.0)), tr(&d.info), regular(m.px(20.0)), Color32::from_rgb(200, 204, 218), panel.width() - m.px(56.0), 12);
+                            let x = panel.left() + m.px(28.0);
+                            let mut y = panel.top() + m.px(26.0);
+                            if !category.is_empty() {
+                                p.text(pos2(x, y), Align2::LEFT_TOP, tr(category), bold(m.px(21.0)), TEXT);
+                                y += m.px(38.0);
+                            }
+                            if !d.visible {
+                                p.text(pos2(x, y), Align2::LEFT_TOP, tr("Indisponível na configuração atual do núcleo"), regular(m.px(17.0)), ACCENT);
+                                y += m.px(33.0);
+                            }
+                            text_wrap(p, pos2(x, y), tr(&d.info), regular(m.px(20.0)), Color32::from_rgb(200, 204, 218), panel.width() - m.px(56.0), 10);
                         }
                     }
                 }
                 if vis.is_empty() {
                     p.text(pos2(left, top + m.px(200.0)), Align2::LEFT_TOP, tr("Este sistema não tem opções ajustáveis."), regular(m.px(24.0)), MUTED);
                 }
-                hints(p, m, &[("‹ ›", tr("Mudar")), ("LB", tr("Página")), ("RB", tr("Página")), ("B", tr("Voltar"))]);
+                let mut actions = vec![("‹ ›", tr("Mudar")), ("LB / RB", tr("Página"))];
+                if s.rt.options.defs.iter().any(|d| !d.visible) {
+                    let label = if self.opt_advanced { "Opções habituais" } else { "Todas as opções" };
+                    actions.push(("X", tr(label)));
+                }
+                if matches!(s.det.core, "xbox" | "xbox360") {
+                    actions.push(("Start", tr("Arquivo de configuração")));
+                }
+                actions.push(("B", tr("Voltar")));
+                hints(p, m, &actions);
             }
         }
         (close, out)
     }
+}
+
+fn option_indices(s: &Session, all: bool) -> Vec<usize> {
+    s.rt.options.defs.iter().enumerate()
+        .filter_map(|(i, option)| (all || option.visible).then_some(i)).collect()
+}
+
+fn draw_framing(p: &egui::Painter, m: &Metrics, framing: Framing) {
+    let scr = m.screen;
+    let edge = m.px(54.0);
+    let panel = Rect::from_min_size(
+        pos2(scr.left() + edge, scr.bottom() - m.px(332.0)),
+        vec2(m.px(520.0).min(scr.width() - 2.0 * edge), m.px(236.0)),
+    );
+    glass(p, m, panel);
+    let left = panel.left() + m.px(26.0);
+    let right = panel.right() - m.px(26.0);
+    let top = panel.top();
+    p.text(pos2(left, top + m.px(25.0)), Align2::LEFT_TOP, tr("Enquadramento"), bold(m.px(30.0)), TEXT);
+    p.text(pos2(left, top + m.px(66.0)), Align2::LEFT_TOP, tr("Salvo por jogo"), regular(m.px(18.0)), MUTED);
+    let fields = [
+        ("Zoom", format!("{}%", framing.zoom), framing.zoom, Framing::MIN_ZOOM, Framing::MAX_ZOOM, 100),
+        ("Horizontal", format!("{:+}%", framing.x), framing.x, -Framing::MAX_OFFSET, Framing::MAX_OFFSET, 0),
+        ("Vertical", format!("{:+}%", framing.y), framing.y, -Framing::MAX_OFFSET, Framing::MAX_OFFSET, 0),
+    ];
+    for (i, (label, value, current, min, max, origin)) in fields.into_iter().enumerate() {
+        let y = top + m.px(116.0 + 42.0 * i as f32);
+        p.text(pos2(left, y), Align2::LEFT_CENTER, tr(label), regular(m.px(20.0)), TEXT);
+        p.text(pos2(right, y), Align2::RIGHT_CENTER, value, bold(m.px(20.0)), TEXT);
+        let start = left + m.px(150.0);
+        let end = right - m.px(82.0);
+        let at = |v| egui::lerp(start..=end, (v - min) as f32 / (max - min) as f32);
+        let cursor = at(current);
+        let baseline = at(origin);
+        p.line_segment([pos2(start, y), pos2(end, y)], egui::Stroke::new(m.px(3.0), Color32::from_white_alpha(44)));
+        p.line_segment([pos2(baseline, y), pos2(cursor, y)], egui::Stroke::new(m.px(3.0), ACCENT));
+        p.circle_filled(pos2(cursor, y), m.px(5.0), ACCENT);
+    }
+    hints(p, m, &[ ("↔ ↕", tr("Mover")), ("LB / RB", tr("Zoom")), ("X", tr("Restaurar")), ("B", tr("Voltar")) ]);
 }
 
 fn cycle_f(f: Filter, d: i32) -> Filter {

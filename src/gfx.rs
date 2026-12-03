@@ -55,6 +55,43 @@ impl Scaling {
     }
 }
 
+/// Enquadramento por jogo. As posições são percentuais da área visível.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Framing {
+    pub zoom: i32,
+    pub x: i32,
+    pub y: i32,
+}
+
+impl Default for Framing {
+    fn default() -> Self { Self { zoom: 100, x: 0, y: 0 } }
+}
+
+impl Framing {
+    pub const MIN_ZOOM: i32 = 50;
+    pub const MAX_ZOOM: i32 = 300;
+    pub const MAX_OFFSET: i32 = 50;
+
+    pub fn bounded(self) -> Self {
+        Self {
+            zoom: self.zoom.clamp(Self::MIN_ZOOM, Self::MAX_ZOOM),
+            x: self.x.clamp(-Self::MAX_OFFSET, Self::MAX_OFFSET),
+            y: self.y.clamp(-Self::MAX_OFFSET, Self::MAX_OFFSET),
+        }
+    }
+
+    fn apply(self, (x, y, w, h): (i32, i32, i32, i32), vw: u32, vh: u32) -> (i32, i32, i32, i32) {
+        let f = self.bounded();
+        let k = f.zoom as f64 / 100.0;
+        let sw = ((w as f64 * k).round() as i32).max(1);
+        let sh = ((h as f64 * k).round() as i32).max(1);
+        let dx = (vw as f64 * f.x as f64 / 100.0).round() as i32;
+        let dy = (vh as f64 * f.y as f64 / 100.0).round() as i32;
+        (x + (w - sw) / 2 + dx, y + (h - sh) / 2 - dy, sw, sh)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PixFmt {
     Rgb1555,
@@ -100,6 +137,7 @@ pub struct Video {
     pub rotation: u32,
     pub filter: Filter,
     pub scaling: Scaling,
+    pub framing: Framing,
     u_tex: Option<glow::UniformLocation>,
     u_uvscale: Option<glow::UniformLocation>,
     u_flip: Option<glow::UniformLocation>,
@@ -249,6 +287,7 @@ impl Video {
                 rotation: 0,
                 filter: Filter::Nitido,
                 scaling: Scaling::Proporcao,
+                framing: Framing::default(),
                 last_rect: (0, 0, 0, 0),
                 target_fbo: None,
             }
@@ -435,7 +474,7 @@ impl Video {
         if rotated {
             aspect = 1.0 / aspect;
         }
-        match self.scaling {
+        let rect = match self.scaling {
             Scaling::Esticar => (0, 0, vw as i32, vh as i32),
             Scaling::Proporcao | Scaling::Inteira => {
                 let (fw, fh) = (vw as f32, vh as f32);
@@ -453,7 +492,8 @@ impl Video {
                 let y = ((fh - h) / 2.0).round() as i32;
                 (x, y, w.round() as i32, h.round() as i32)
             }
-        }
+        };
+        self.framing.apply(rect, vw, vh)
     }
 
     /// Desenha o quadro atual na tela (framebuffer 0), com letterbox preto.

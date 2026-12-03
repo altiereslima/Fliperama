@@ -1,0 +1,141 @@
+diff --git a/src/video/gpu.rs b/src/video/gpu.rs
+index dc580c0..3a2a4d8 100644
+--- a/src/video/gpu.rs
++++ b/src/video/gpu.rs
+@@ -885,7 +885,7 @@ impl GpuState {
+ 
+     /// The framebuffer being drawn into **now**.
+     ///
+-    /// When the frontend provides a framebuffer, that is the target — not ours. This method exists
++    /// Native-size surfaces can draw directly into the frontend's framebuffer. This method exists
+     /// because the choice was written in two places, and the two disagreed: the path that creates
+     /// the destination respected the frontend's framebuffer, and the short path (destination
+     /// already ready, unchanged) rebound ours. Since the short one is what runs on every frame
+@@ -893,14 +893,20 @@ impl GpuState {
+     /// black screen — and the GPU worked just as hard. The symptom was exactly that: **GPU busy and
+     /// nothing on screen**.
+     fn draw_target(&self) -> Option<glow::Framebuffer> {
+-        match self.external_fbo {
+-            // `0` is the framebuffer already bound; the frontend is the one in charge of it.
+-            Some(0) => None,
+-            Some(id) => std::num::NonZeroU32::new(id).map(glow::NativeFramebuffer),
+-            None => self.frame.as_ref().map(Destination::drawing),
++        if self.draws_directly_to_frontend() {
++            self.external_fbo
++                .and_then(std::num::NonZeroU32::new)
++                .map(glow::NativeFramebuffer)
++        } else {
++            self.frame.as_ref().map(Destination::drawing)
+         }
+     }
+ 
++    fn draws_directly_to_frontend(&self) -> bool {
++        self.external_fbo.is_some()
++            && (!self.state.stretched_surface() || !self.blit_reliable)
++    }
++
+     fn dest(&mut self) {
+         let measured = self.state.frame_size();
+         let (scale, samples, extra) = (self.scale, self.samples, self.extra());
+@@ -1104,7 +1110,7 @@ impl GpuState {
+     /// game's `glReadPixels` keeps reading the live destination, which is the back, as on the
+     /// device.
+     fn protect_front(&mut self) {
+-        if !self.swapped || self.external_fbo.is_some() || self.gpu.is_dead() {
++        if !self.swapped || self.draws_directly_to_frontend() || self.gpu.is_dead() {
+             return;
+         }
+         self.swapped = false;
+@@ -1458,12 +1464,12 @@ impl GpuState {
+     /// the scene lives in the multisample framebuffer until the `resolve`. Before the deferred
+     /// readback, reading the frame at every swap resolved it along the way; with the deferred
+     /// readback, whoever presents through the GPU never reads, and the texture stayed as it was —
+-    /// black with antialias on, while `zeebx session`, which reads, came out right. The frontend's
+-    /// framebuffer does not go through here: there the frontend is the one presenting. `resolve`
++    /// black with antialias on, while `zeebx session`, which reads, came out right. Frames drawn
++    /// directly into the frontend's framebuffer skip this step. `resolve`
+     /// leaves the destination bound, and the presenter's context goes back to the state it
+     /// expects.
+     fn swap(&mut self) {
+-        if self.external_fbo.is_some() {
++        if self.draws_directly_to_frontend() {
+             return;
+         }
+         self.flush();
+@@ -1472,6 +1478,9 @@ impl GpuState {
+             self.resolve();
+             self.hand_back_context();
+         }
++        if let Some(frontend) = self.external_fbo {
++            self.present_stretched_surface(frontend);
++        }
+         // The destination is now the presented frame; the front, if there was one, is stale. See
+         // [`GpuState::protect_front`]. And what the screen shows moved from the front to the
+         // destination, even with no new drawing since the last readback: the next one must reread.
+@@ -1481,6 +1490,40 @@ impl GpuState {
+         }
+     }
+ 
++    fn present_stretched_surface(&self, frontend: u32) {
++        let Some(dest) = self.frame.as_ref().filter(|_| !self.gpu.is_dead()) else {
++            return;
++        };
++        // EGL_QUALCOMM_surface_scale keeps guest draws and reads in surface
++        // pixels. Only presentation expands them to the advertised frame.
++        let (fw, fh) = dest.measured;
++        let (sw, sh) = self.state.surface();
++        let left = dest.extra * dest.scale;
++        let right = left + sw.min(fw) * dest.scale;
++        let height = sh.min(fh) * dest.scale;
++        let target = std::num::NonZeroU32::new(frontend).map(glow::NativeFramebuffer);
++        let gl = &self.gl;
++        unsafe {
++            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(dest.fbo));
++            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, target);
++            gl.disable(glow::SCISSOR_TEST);
++            self.forget_scissor();
++            gl.blit_framebuffer(
++                left as i32,
++                0,
++                right as i32,
++                height as i32,
++                0,
++                0,
++                fw as i32,
++                fh as i32,
++                glow::COLOR_BUFFER_BIT,
++                glow::LINEAR,
++            );
++            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(dest.drawing()));
++        }
++    }
++
+     /// Counts the frame and, every [`FRAMES_PER_REPORT`], writes to the log what the GPU holds and
+     /// received. See [`Stats`].
+     fn end_frame(&mut self) {
+@@ -1920,10 +1963,11 @@ impl GpuState {
+     /// [`GpuState::protect_front`].
+     fn bind_for_read(&mut self, presented: bool) {
+         self.dest();
+-        let from_front = presented && self.front_valid && self.external_fbo.is_none();
++        let direct = self.draws_directly_to_frontend();
++        let from_front = presented && self.front_valid && !direct;
+         // The frontend's framebuffer does not go through our resolve. On the internal path,
+         // resolve MSAA before reading — except for the front, which is already the resolved copy.
+-        if self.external_fbo.is_none() && !from_front {
++        if !direct && !from_front {
+             self.resolve();
+         }
+         let origin = match from_front {
+@@ -1932,10 +1976,7 @@ impl GpuState {
+         };
+         let extra = self.frame.as_ref().map_or(0, |d| d.extra) as i32;
+         if self.scale <= 1 && extra == 0 {
+-            let fbo = match self.external_fbo {
+-                Some(_) => self.draw_target(),
+-                None => origin,
+-            };
++            let fbo = if direct { self.draw_target() } else { origin };
+             unsafe { self.gl.bind_framebuffer(glow::FRAMEBUFFER, fbo) };
+             return;
+         }

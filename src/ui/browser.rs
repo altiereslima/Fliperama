@@ -19,7 +19,11 @@ pub enum PickTarget {
 pub enum BrowseMode {
     OpenGame,
     PickFolder(PickTarget),
+    XboxFile(XboxFile),
 }
+
+#[derive(Clone, Copy)]
+pub enum XboxFile { Patch, Update }
 
 pub enum BrowserResult {
     None,
@@ -86,6 +90,12 @@ impl BrowserState {
         b
     }
 
+    pub fn xbox_file(kind: XboxFile, cfg: &Config, start: Option<PathBuf>) -> BrowserState {
+        let mut browser = BrowserState { mode: BrowseMode::XboxFile(kind), dir: None, entries: Vec::new(), sel: 0, show_all: false, history: Vec::new() };
+        browser.enter(start.filter(|path| path.is_dir()), cfg);
+        browser
+    }
+
     fn enter(&mut self, dir: Option<PathBuf>, cfg: &Config) {
         self.dir = dir;
         self.sel = 0;
@@ -111,7 +121,12 @@ impl BrowserState {
                     dirs.push(Entry { label: name, sub: String::new(), path: e.path(), kind: Kind::Dir });
                 } else if !pick {
                     let ext = e.path().extension().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-                    if self.show_all || (exts.contains(&ext.as_str()) && !crate::detect::NOT_GAMES.contains(&ext.as_str())) {
+                    let valid = match self.mode {
+                        BrowseMode::XboxFile(XboxFile::Patch) => crate::xbox_content::patch_name(&e.file_name()),
+                        BrowseMode::XboxFile(XboxFile::Update) => matches!(ext.as_str(), "" | "bin" | "tu" | "con" | "live" | "pirs"),
+                        _ => exts.contains(&ext.as_str()) && !crate::detect::NOT_GAMES.contains(&ext.as_str()),
+                    };
+                    if self.show_all || valid {
                         let size = e.metadata().map(|m| m.len()).unwrap_or(0);
                         files.push(Entry { label: name, sub: human(size), path: e.path(), kind: Kind::File });
                     }
@@ -160,6 +175,7 @@ impl BrowserState {
                         }
                     }
                 }
+                Nav::Menu if matches!(self.mode, BrowseMode::XboxFile(_)) => return BrowserResult::Close,
                 Nav::Back => {
                     match &self.dir {
                         None => return BrowserResult::Close,
@@ -182,6 +198,8 @@ impl BrowserState {
         let title = match &self.mode {
             BrowseMode::OpenGame => tr("Abrir jogo").to_string(),
             BrowseMode::PickFolder(PickTarget::Root) => tr("Escolher pasta raiz (roms)").to_string(),
+            BrowseMode::XboxFile(XboxFile::Patch) => tr("Escolher patch (.patch.toml)").to_string(),
+            BrowseMode::XboxFile(XboxFile::Update) => tr("Escolher atualização do Xbox 360 (TU)").to_string(),
             BrowseMode::PickFolder(PickTarget::System(id)) => localized("Pasta de {}", &[&crate::systems::System::from_id(id).map(|s| s.info().name).unwrap_or("")]),
         };
         p.text(pos2(left, top), Align2::LEFT_TOP, title, bold(m.px(48.0)), TEXT);
@@ -189,8 +207,12 @@ impl BrowserState {
         text_fit(p, pos2(left, top + m.px(62.0)), Align2::LEFT_TOP, &path, regular(m.px(22.0)), MUTED, m.screen.width() - m.px(160.0));
 
         let list = Rect::from_min_max(pos2(left - m.px(10.0), top + m.px(120.0)), pos2(m.screen.right() - m.px(80.0), m.screen.bottom() - m.px(100.0)));
+        let xbox_file = matches!(self.mode, BrowseMode::XboxFile(_));
         if n == 0 {
-            p.text(pos2(left, list.top() + m.px(30.0)), Align2::LEFT_TOP, if self.show_all { tr("Pasta vazia") } else { tr("Nenhum jogo ou pasta aqui (X mostra todos os arquivos)") }, regular(m.px(24.0)), MUTED);
+            let empty = if self.show_all { tr("Pasta vazia") }
+                else if xbox_file { tr("Nenhum arquivo compatível aqui (X mostra todos os arquivos)") }
+                else { tr("Nenhum jogo ou pasta aqui (X mostra todos os arquivos)") };
+            p.text(pos2(left, list.top() + m.px(30.0)), Align2::LEFT_TOP, empty, regular(m.px(24.0)), MUTED);
         } else {
             self.sel = self.sel.min(n - 1);
             let row_h = m.px(60.0);
@@ -218,7 +240,8 @@ impl BrowserState {
         if matches!(self.mode, BrowseMode::PickFolder(_)) && self.dir.is_some() {
             h.push(("Y", tr("Usar esta pasta")));
         } else {
-            h.push(("X", if self.show_all { tr("Só jogos") } else { tr("Todos os arquivos") }));
+            let filter = if xbox_file { tr("Só arquivos compatíveis") } else { tr("Só jogos") };
+            h.push(("X", if self.show_all { filter } else { tr("Todos os arquivos") }));
         }
         h.push(("B", if self.dir.is_some() { tr("Subir") } else { tr("Voltar") }));
         hints(p, m, &h);

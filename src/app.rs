@@ -21,7 +21,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Fullscreen, Window, WindowId};
@@ -112,6 +112,7 @@ pub struct App {
     pub shot: Option<ShotState>,
     /// Ponteiro do mouse visível (escondido durante o jogo).
     cursor_shown: bool,
+    mouse_active: bool,
 }
 
 impl App {
@@ -119,7 +120,9 @@ impl App {
         let mut config = Config::load();
         crate::i18n::set_language(config.language);
         config.read_only = matches!(mode, Mode::Shot(..) | Mode::Bench(..));
-        config.create_roms_folders();
+        if !config.read_only {
+            crate::paths::create_roms_folders();
+        }
         App {
             mode,
             gl: None,
@@ -135,6 +138,7 @@ impl App {
             last_launch: LaunchTimes::default(),
             shot: None,
             cursor_shown: true,
+            mouse_active: true,
         }
     }
 
@@ -211,7 +215,6 @@ impl App {
         }
         if !bench {
             window.set_visible(true);
-            window.set_cursor_visible(false);
         }
         // egui
         let ctx = egui::Context::default();
@@ -262,6 +265,7 @@ impl App {
         }
         video.filter = self.config.filter_for(det.system.info().id);
         video.scaling = self.config.scaling;
+        video.framing = self.config.framing_for(&det.source);
         let t_video = t0.elapsed();
         let audio = if bench {
             AudioOut::null()
@@ -293,7 +297,7 @@ impl App {
         // 2D: analógico também move o direcional
         self.input.stick_to_dpad = !matches!(
             det.system,
-            crate::systems::System::N64 | crate::systems::System::Playstation | crate::systems::System::Playstation2 | crate::systems::System::Psp | crate::systems::System::Dreamcast | crate::systems::System::Saturn | crate::systems::System::Xbox360
+            crate::systems::System::N64 | crate::systems::System::Playstation | crate::systems::System::Playstation2 | crate::systems::System::Psp | crate::systems::System::Dreamcast | crate::systems::System::Saturn | crate::systems::System::Xbox360 | crate::systems::System::GameCube | crate::systems::System::Zeebo
         );
         let fps = rt.fps();
         let remap = self.config.remap_for(det.system.info().id);
@@ -318,8 +322,7 @@ impl App {
         Ok(())
     }
 
-    /// Escolhe sincronização: vsync quando a tela bate com o fps do núcleo
-    /// (ou é múltiplo), senão temporizador.
+    /// Usa VSync quando a tela pode acompanhar a cadência do núcleo.
     fn update_pacing(&mut self) {
         let Some(s) = &self.session else { return };
         let fps = s.rt.fps() as f32;
@@ -448,7 +451,9 @@ impl App {
     // -----------------------------------------------------------------------
 
     fn frame(&mut self) {
-        self.input.poll();
+        if self.input.poll() {
+            self.mouse_active = false;
+        }
         let mut navs = self.input.drain_nav();
         let take_shot = self.step_script(&mut navs);
         let Some(gls) = &self.gl else { return };
@@ -462,8 +467,7 @@ impl App {
             s.rt.video.target_fbo = target;
         }
 
-        // Mouse: escondido enquanto há um jogo aberto
-        let want_cursor = self.session.is_none();
+        let want_cursor = self.session.is_none() && self.mouse_active;
         if want_cursor != self.cursor_shown {
             gls.window.set_cursor_visible(want_cursor);
             self.cursor_shown = want_cursor;
@@ -479,6 +483,7 @@ impl App {
                 }
                 s.rt.audio.clear();
             }
+            s.rt.set_frontend_paused(overlay_open || s.paused);
             if !overlay_open && !s.paused {
                 for p in 0..crate::input::MAX_PORTS {
                     s.rt.pads[p] = self.input.pad(p, &s.remap, &s.stick_remap);
@@ -525,7 +530,7 @@ impl App {
             let session = &mut self.session;
             let config = &mut self.config;
             let input_dev = &self.input;
-            let out = eg.ctx.run_ui(input, |ctxui| {
+            let mut out = eg.ctx.run_ui(input, |ctxui| {
                 if let Some(u) = ui_state {
                     // Um erro numa tela não pode travar nem fechar o app:
                     // registra no log e volta ao Início.
@@ -539,6 +544,9 @@ impl App {
                     }
                 }
             });
+            if !want_cursor {
+                out.platform_output.cursor_icon = egui::CursorIcon::None;
+            }
             eg.state.handle_platform_output(&g.window, out.platform_output);
             let prims = eg.ctx.tessellate(out.shapes, out.pixels_per_point);
             let mut td = out.textures_delta;
@@ -557,15 +565,16 @@ impl App {
         for a in actions {
             self.handle_action(a);
         }
-        // Temporizador quando não há vsync compatível
-        if let (Some(s), Some(g)) = (&mut self.session, &self.gl) {
-            if g.swap == 0 && !overlay_open {
+        // O driver pode apresentar mais cedo que o intervalo de VSync solicitado.
+        // A emulação segue o relógio do núcleo em qualquer taxa de atualização.
+        if let Some(s) = &mut self.session {
+            if overlay_open || s.paused {
+                s.deadline = Instant::now();
+            } else if self.shot.is_none() {
                 let frame = Duration::from_secs_f64(1.0 / s.rt.fps());
                 let now = Instant::now();
-                if s.deadline + frame < now {
-                    s.deadline = now;
-                }
-                s.deadline += frame;
+                let next = s.deadline + frame;
+                s.deadline = if next + frame < now { now } else { next };
                 sleep_until(s.deadline);
             }
         }
@@ -701,6 +710,27 @@ impl App {
                 }
             }
             ui::Action::CloseGame => self.quit_game_requested(),
+            ui::Action::OpenCoreConfig => {
+                if let Some(s) = &self.session {
+                    if let Err(error) = open_native_core_config(&s.det) {
+                        log::warn!("falha ao abrir a configuração do núcleo: {error}");
+                        if let Some(u) = &mut self.ui {
+                            u.toast(crate::i18n::tr("Arquivo de configuração indisponível"));
+                        }
+                    }
+                }
+            }
+            ui::Action::XboxManage(game, update, reply) => {
+                match self.assets.core_path("xbox360").and_then(|core| crate::xbox_content::helper(&core)) {
+                    Ok(helper) => {
+                        std::thread::spawn(move || {
+                            let result = crate::xbox_content::request(&helper, &game, update.as_deref());
+                            let _ = reply.send(result);
+                        });
+                    }
+                    Err(error) => { let _ = reply.send(Err(error)); }
+                }
+            }
             ui::Action::Quit => self.quit = true,
             ui::Action::SaveConfig => self.config.save(),
             ui::Action::ToggleFullscreen => {
@@ -745,6 +775,27 @@ fn save_dir_for(det: &Detection) -> PathBuf {
         }
     }
     paths::saves_dir(det.system.storage_id())
+}
+
+fn open_native_core_config(det: &Detection) -> std::io::Result<()> {
+    let root = save_dir_for(det);
+    let path = match det.core {
+        "xbox" => {
+            let dir = root.join("xbox");
+            std::fs::create_dir_all(&dir)?;
+            let path = dir.join("xbased.ini");
+            std::fs::OpenOptions::new().append(true).create(true).open(&path)?;
+            path
+        }
+        "xbox360" => {
+            let path = root.join("xbox360").join("xenia-canary.config.toml");
+            std::fs::metadata(&path)?;
+            path
+        }
+        _ => return Ok(()),
+    };
+    std::process::Command::new("notepad.exe").arg(path).spawn()?;
+    Ok(())
 }
 
 /// O quadro tem conteúdo visível (não é tela preta/uniforme)?
@@ -878,8 +929,19 @@ impl ApplicationHandler for App {
                     self.handle_action(ui::Action::Launch(p));
                 }
             }
+            WindowEvent::MouseInput { state: ElementState::Pressed, .. } => {
+                self.mouse_active = true;
+            }
             WindowEvent::RedrawRequested => {}
             _ => {}
+        }
+    }
+
+    fn device_event(&mut self, _el: &ActiveEventLoop, _id: DeviceId, event: DeviceEvent) {
+        if let DeviceEvent::MouseMotion { delta: (x, y) } = event {
+            if x != 0.0 || y != 0.0 {
+                self.mouse_active = true;
+            }
         }
     }
 

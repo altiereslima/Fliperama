@@ -58,7 +58,7 @@ impl SettingsState {
         SettingsState { sel: 0 }
     }
 
-    pub fn frame(&mut self, p: &egui::Painter, m: &Metrics, cfg: &mut Config, navs: &[Nav], progress: Option<crate::scrape::Progress>) -> SettingsResult {
+    pub fn frame(&mut self, p: &egui::Painter, m: &Metrics, cfg: &mut Config, navs: &[Nav]) -> SettingsResult {
         use Row::*;
         let n = ROWS.len();
         let mut res = SettingsResult::None;
@@ -158,11 +158,7 @@ impl SettingsState {
                 Language => (IC_INFO, tr("Idioma"), Some(cfg.language.label().to_string())),
                 Folders => (IC_LIBRARY, tr("Pastas de jogos"), None),
                 Rescan => (IC_SYNC, tr("Procurar jogos novamente"), None),
-                Scrape => (
-                    IC_SYNC,
-                    if progress.is_some() { tr("Cancelar busca") } else { tr("Buscar capas e informações") },
-                    progress.map(|p| format!("{}/{}", p.checked, p.total)),
-                ),
+                Scrape => (IC_SYNC, tr("Buscar capas e informações"), None),
                 About => (IC_INFO, tr("Sobre o Fliperama"), None),
             };
             let r = Rect::from_min_size(pos2(left - m.px(10.0), list_y + (i - first) as f32 * row_h), vec2(w, row_h - m.px(8.0)));

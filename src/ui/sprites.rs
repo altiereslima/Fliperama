@@ -8,6 +8,8 @@ pub const CELL: f32 = 32.0;
 const COLS: usize = 21;
 /// 28 linhas do atlas original + 1 linha de ícones próprios (ex.: Amiga recolorido).
 const ROWS: usize = 29;
+const ZEEBO_CELL: (u8, u8) = (23, 20);
+const ZEEBO_IN_CONSOLES: (u32, u32) = (742, 877);
 
 pub struct Sprites {
     pub tex: TextureHandle,
@@ -16,8 +18,11 @@ pub struct Sprites {
 }
 
 impl Sprites {
-    pub fn load(ctx: &egui::Context) -> Option<Sprites> {
-        let img = image::load_from_memory(include_bytes!("../../assets/sprites.png")).ok()?.into_rgba8();
+    pub fn load(ctx: &egui::Context, zeebo_sheet: Option<&std::path::Path>) -> Option<Sprites> {
+        let mut img = image::load_from_memory(include_bytes!("../../assets/sprites.png")).ok()?.into_rgba8();
+        if let Some(sheet) = zeebo_sheet {
+            load_zeebo_icon(&mut img, sheet);
+        }
         let (w, h) = img.dimensions();
         let mut cells = Vec::new();
         // a linha de ícones próprios não entra no mosaico (tem tamanhos livres)
@@ -64,7 +69,28 @@ impl Sprites {
     }
 }
 
-/// Ícone do Amiga 500, armazenado fora da grade para preservar os 35 × 24 pixels.
+fn load_zeebo_icon(atlas: &mut image::RgbaImage, sheet: &std::path::Path) {
+    let Ok(sheet) = image::open(sheet).map(|img| img.into_rgba8()) else { return };
+    let (x, y) = ZEEBO_IN_CONSOLES;
+    const SIZE: u32 = CELL as u32;
+    if x + SIZE > sheet.width() || y + SIZE > sheet.height() {
+        return;
+    }
+    let mut sprite = image::imageops::crop_imm(&sheet, x, y, SIZE, SIZE).to_image();
+    for px in sprite.pixels_mut() {
+        if *px == image::Rgba([192, 192, 192, 255]) {
+            px.0[3] = 0;
+        }
+    }
+    if sprite.pixels().any(|p| p.0[3] != 0) {
+        let (row, col) = ZEEBO_CELL;
+        image::imageops::replace(atlas, &sprite, i64::from(col) * i64::from(SIZE), i64::from(row) * i64::from(SIZE));
+    }
+}
+
+/// Ícone do Amiga 500 (35x24) usado na célula 6,18 da
+/// folha original — ele passa da grade de 32 px, então fica guardado inteiro
+/// na linha extra do atlas para não ser cortado.
 pub const AMIGA_500: (u8, u8) = (28, 0);
 
 /// Retângulo do ícone no atlas, em pixels (x, y, largura, altura).
@@ -101,7 +127,11 @@ pub fn system_icon(s: System) -> (u8, u8) {
         N64 => (0, 11),
         Dreamcast => (18, 20),
         Playstation2 => (6, 15),
-        Psp => (18, 16),
+        Psp => (28, 2),
+        NeoGeoPocket => (28, 3),
+        NeoGeoPocketColor => (28, 4),
+        PhilipsCdI => (28, 5),
+        GameCube => (28, 6),
         Amiga => AMIGA_500,
         Msx => (1, 17),
         Msx2 => (21, 20),
@@ -110,6 +140,7 @@ pub fn system_icon(s: System) -> (u8, u8) {
         Arcade => (4, 0),
         Xbox => (12, 20),
         Xbox360 => (15, 20),
+        Zeebo => ZEEBO_CELL,
         PcEngine | PcEngineCd => (9, 19),
         Atari2600 => (5, 0),
     }

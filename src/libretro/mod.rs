@@ -97,6 +97,7 @@ pub struct LoadTimes {
 pub struct Runtime {
     fns: CoreFns,
     _lib: Library,
+    frontend_pause: Option<unsafe extern "C" fn(bool)>,
     pub core_name: &'static str,
     pub system: System,
     pub library_name: String,
@@ -212,6 +213,16 @@ fn jaguar_keypad_option(core: &str, key: &str) -> Option<&'static CStr> {
     }
 }
 
+fn joypad_action(core: &str, id: u32) -> u32 {
+    // Preserva os alvos lógicos 1, 2 e 1+2 entre os dois núcleos de CD-i.
+    match (core, id) {
+        ("opencdi", JOYPAD_B) => JOYPAD_A,
+        ("opencdi", JOYPAD_Y) => JOYPAD_B,
+        ("opencdi", JOYPAD_A) => JOYPAD_X,
+        _ => id,
+    }
+}
+
 unsafe extern "C" fn cb_input_state(port: c_uint, device: c_uint, index: c_uint, id: c_uint) -> i16 {
     let r = rt();
     let Some(p) = r.pads.get(port as usize) else { return 0 };
@@ -220,7 +231,7 @@ unsafe extern "C" fn cb_input_state(port: c_uint, device: c_uint, index: c_uint,
             if id == JOYPAD_MASK {
                 p.buttons as i16
             } else if id < 16 {
-                p.pressed(id) as i16
+                p.pressed(joypad_action(&r.core_name, id)) as i16
             } else {
                 0
             }
@@ -407,8 +418,9 @@ unsafe extern "C" fn cb_environment(cmd: c_uint, data: *mut c_void) -> bool {
                 let mut d = data as *const retro_input_descriptor;
                 while !(*d).description.is_null() {
                     let e = &*d;
-                    if e.port == 0 && e.device == DEVICE_JOYPAD && e.index == 0 && e.id < 16 && !r.input_desc.iter().any(|(id, _)| *id == e.id) {
-                        r.input_desc.push((e.id, cstr(e.description)));
+                    let action = joypad_action(&r.core_name, e.id);
+                    if e.port == 0 && e.device == DEVICE_JOYPAD && e.index == 0 && action < 16 && !r.input_desc.iter().any(|(id, _)| *id == action) {
+                        r.input_desc.push((action, cstr(e.description)));
                     }
                     d = d.add(1);
                 }
@@ -765,9 +777,12 @@ impl Runtime {
             }
             let title = crate::paths::safe_name(&det.title());
             let sram_path = p.save_dir.join(format!("{title}.srm"));
+            let frontend_pause = lib.get::<unsafe extern "C" fn(bool)>(b"fliperama_xbox360_set_paused\0")
+                .ok().map(|symbol| *symbol);
             let mut boxed = Box::new(Runtime {
                 fns,
                 _lib: lib,
+                frontend_pause,
                 core_name: p.core_name,
                 system: det.system,
                 library_name: String::new(),
@@ -880,7 +895,8 @@ impl Runtime {
                         reset();
                     }
                 } else {
-                    r.video.use_shared = r.wants_shared && r.video.shared.is_some();
+                    // O Dolphin mantém o estado OpenGL entre quadros, inclusive no modo core.
+                    r.video.use_shared = (r.wants_shared || r.core_name == "dolphin") && r.video.shared.is_some();
                     if r.video.use_shared {
                         log::info!("usando contexto GL compartilhado para o núcleo");
                     }
@@ -902,6 +918,12 @@ impl Runtime {
     }
 
     /// Roda um quadro de emulação.
+    pub fn set_frontend_paused(&self, paused: bool) {
+        if let Some(callback) = self.frontend_pause {
+            unsafe { callback(paused) };
+        }
+    }
+
     pub fn run_frame(&mut self) {
         unsafe {
             if let Some(ft) = self.frame_time_cb {

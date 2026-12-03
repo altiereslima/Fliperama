@@ -100,7 +100,16 @@ pub fn detect(path: &Path) -> Result<Detection> {
             };
             (s, format!(".{ext} compactado"), Content::File(path.clone()))
         }
-        "iso" | "xiso" | "img" | "bin" | "mdf" | "ccd" => {
+        "rvz" | "wia" => {
+            let (head, _) = read_head(&path, 0x78)?;
+            if !(head.starts_with(b"RVZ\x01") || head.starts_with(b"WIA\x01"))
+                || !head.get(0x58..).is_some_and(is_gamecube_header)
+            {
+                bail!("imagem compactada de GameCube não reconhecida");
+            }
+            (System::GameCube, format!("cabeçalho .{ext} de GameCube"), Content::File(path.clone()))
+        }
+        "iso" | "gcm" | "xiso" | "img" | "bin" | "mdf" | "ccd" => {
             let (s, r) = detect_image(&path, &ext, hint)?;
             (s, r, Content::File(path.clone()))
         }
@@ -125,8 +134,24 @@ pub fn core_for(sys: System, path: &Path, content: &Content) -> &'static str {
     match sys {
         System::NeoGeo if inner_ext == "neo" || ext_of(path) == "neo" => "geolith",
         System::SegaCd if looks_32x_cd(path) => "picodrive",
+        System::PhilipsCdI if matches!(content, Content::File(file) if ultra_cdi_soccer(file)) => "opencdi",
         _ => sys.info().core,
     }
+}
+
+fn ultra_cdi_soccer(path: &Path) -> bool {
+    // SHA-1 do CHD europeu da lista de software do MAME. O título exige DVC.
+    const DISC_SHA1: [u8; 20] = [
+        0xc4, 0xab, 0xa1, 0xc2, 0xfe, 0x30, 0xc7, 0xaa, 0xb7, 0xe1,
+        0xb8, 0x13, 0x06, 0x44, 0xdd, 0x71, 0xc7, 0xa0, 0x85, 0x05,
+    ];
+    if ext_of(path) != "chd" {
+        return false;
+    }
+    let Ok((header, _)) = read_head(path, 104) else { return false };
+    header.starts_with(b"MComprHD")
+        && header.get(12..16) == Some(&[0, 0, 0, 5])
+        && header.get(84..104) == Some(&DISC_SHA1)
 }
 
 fn looks_32x_cd(path: &Path) -> bool {
@@ -211,6 +236,8 @@ pub(crate) fn by_unique_ext(ext: &str) -> Option<System> {
         "gg" => System::GameGear,
         "j64" | "jag" | "abs" | "cof" => System::Jaguar,
         "neo" => System::NeoGeo,
+        "ngp" => System::NeoGeoPocket,
+        "ngc" | "ngpc" | "npc" => System::NeoGeoPocketColor,
         "adf" | "adz" | "dms" | "fdi" | "ipf" | "hdf" | "hdz" | "lha" | "lzh" | "slave" => System::Amiga,
         "mx1" | "cas" | "ri" => System::Msx,
         "mx2" => System::Msx2,
@@ -334,6 +361,9 @@ fn sniff_snes(d: &[u8], size: u64) -> bool {
 }
 
 fn detect_plain(path: &Path, ext: &str, hint: Option<System>) -> Result<(System, String)> {
+    if ext == "mod" && hint == Some(System::Zeebo) {
+        return Ok((System::Zeebo, "módulo BREW na pasta do Zeebo".into()));
+    }
     if let Some(s) = by_unique_ext(ext) {
         // Extensão única: confirma (barato) só para ajustar GB/GBC e MD/32X.
         if matches!(s, System::GameBoy | System::MegaDrive | System::Msx) {
@@ -369,6 +399,10 @@ fn detect_plain(path: &Path, ext: &str, hint: Option<System>) -> Result<(System,
     let (d, size) = read_head(path, HEAD)?;
     if ext.is_empty() {
         if [b"LIVE", b"PIRS", b"CON "].iter().any(|magic| d.starts_with(*magic)) {
+            // O tipo do conteúdo STFS vem após o cabeçalho. 000B0000 é um TU.
+            if d.get(0x344..0x348) == Some(&[0x00, 0x0b, 0x00, 0x00]) {
+                bail!("atualização de Xbox 360 (TU)");
+            }
             return Ok((System::Xbox360, "pacote STFS".into()));
         }
         if hint == Some(System::Xbox360) {
@@ -379,7 +413,7 @@ fn detect_plain(path: &Path, ext: &str, hint: Option<System>) -> Result<(System,
         let s = refine_with_hint(s, hint);
         return Ok((s, why.to_string()));
     }
-    if let Some(h) = hint {
+    if let Some(h) = hint.filter(|s| *s != System::Zeebo) {
         return Ok((h, format!("pasta ({})", h.info().id)));
     }
     if ext == "rom" {
@@ -518,6 +552,9 @@ fn sniff_disc(src: &mut dyn SectorSource, hint: Option<System>) -> Option<(Syste
         }
     }
     let pvd = src.user_sector(16).ok()?;
+    if at(&pvd, 1, b"CD-I ") && at(&pvd, 8, b"CD-RTOS") {
+        return Some((System::PhilipsCdI, "CD-RTOS (Philips CD-i)".into()));
+    }
     if !at(&pvd, 1, b"CD001") {
         return None;
     }
@@ -623,6 +660,10 @@ fn xbox_disc_system(path: &Path, hint: Option<System>) -> Option<System> {
     None
 }
 
+fn is_gamecube_header(head: &[u8]) -> bool {
+    head.get(0x1c..0x20) == Some(&[0xc2, 0x33, 0x9f, 0x3d])
+}
+
 fn detect_image(path: &Path, ext: &str, hint: Option<System>) -> Result<(System, String)> {
     if matches!(ext, "iso" | "xiso") {
         if let Some(system) = xbox_disc_system(path, hint) {
@@ -635,6 +676,14 @@ fn detect_image(path: &Path, ext: &str, hint: Option<System>) -> Result<(System,
     // .ccd/.mdf: a imagem real é .img/.mdf ao lado
     let img = if ext == "ccd" { path.with_extension("img") } else { path.to_path_buf() };
     let (head, size) = read_head(&img, HEAD)?;
+    if matches!(ext, "iso" | "gcm") {
+        if is_gamecube_header(&head) {
+            return Ok((System::GameCube, "cabeçalho de disco de GameCube".into()));
+        }
+        if ext == "gcm" || (hint == Some(System::GameCube) && head.get(0x18..0x1c) == Some(&[0x5d, 0x1c, 0x9e, 0xa3])) {
+            bail!("imagem de GameCube não reconhecida");
+        }
+    }
     let sync = [0x00u8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00];
     let is_disc = head.len() >= 12 && head[..12] == sync || size >= 2048 * 18 && ext != "bin";
     if is_disc || (head.len() >= 12 && head[..12] == sync) {
@@ -947,7 +996,17 @@ fn detect_archive(path: &Path, hint: Option<System>) -> Result<(System, String, 
     if names.is_empty() {
         bail!("arquivo compactado vazio");
     }
-    let lower: Vec<String> = names.iter().map(|(n, _)| n.to_ascii_lowercase()).collect();
+    let lower: Vec<String> = names.iter().map(|(n, _)| n.replace('\\', "/").to_ascii_lowercase()).collect();
+    if lower.iter().filter(|name| name.ends_with(".mod")).any(|name| {
+        hint == Some(System::Zeebo) || name.strip_prefix("mod/")
+            .and_then(|name| name.split_once('/'))
+            .is_some_and(|(id, _)| {
+                !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
+                    && lower.contains(&format!("mif/{id}.mif"))
+            })
+    }) {
+        return Ok((System::Zeebo, "pacote BREW do Zeebo".into(), whole));
+    }
     if lower.iter().any(|n| n.ends_with(".slave")) {
         return Ok((System::Amiga, "WHDLoad (.slave)".into(), whole));
     }
