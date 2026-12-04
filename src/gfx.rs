@@ -134,6 +134,8 @@ pub struct Video {
     pub frame_is_hw: bool,
     pub has_frame: bool,
     pub aspect: f32,
+    /// Resolução lógica para escala inteira quando o núcleo entrega vídeo ampliado.
+    pub integer_base: Option<(u32, u32)>,
     pub rotation: u32,
     pub filter: Filter,
     pub scaling: Scaling,
@@ -288,6 +290,7 @@ impl Video {
                 filter: Filter::Nitido,
                 scaling: Scaling::Proporcao,
                 framing: Framing::default(),
+                integer_base: None,
                 last_rect: (0, 0, 0, 0),
                 target_fbo: None,
             }
@@ -480,7 +483,8 @@ impl Video {
                 let (fw, fh) = (vw as f32, vh as f32);
                 let (mut w, mut h) = if fw / fh > aspect { (fh * aspect, fh) } else { (fw, fw / aspect) };
                 if self.scaling == Scaling::Inteira {
-                    let src_h = if rotated { self.frame_w } else { self.frame_h } as f32;
+                    let (base_w, base_h) = self.integer_base.unwrap_or((self.frame_w, self.frame_h));
+                    let src_h = if rotated { base_w } else { base_h } as f32;
                     let k = (h / src_h).floor().max(1.0);
                     h = src_h * k;
                     w = h * aspect;

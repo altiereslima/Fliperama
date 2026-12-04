@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::PhysicalKey;
+use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 pub enum Mode {
@@ -113,6 +113,7 @@ pub struct App {
     /// Ponteiro do mouse visível (escondido durante o jogo).
     cursor_shown: bool,
     mouse_active: bool,
+    fast_forward_held: bool,
 }
 
 impl App {
@@ -139,7 +140,25 @@ impl App {
             shot: None,
             cursor_shown: true,
             mouse_active: true,
+            fast_forward_held: false,
         }
+    }
+
+    fn handle_key(&mut self, code: KeyCode, pressed: bool) {
+        if code == KeyCode::F11 && pressed {
+            self.handle_action(ui::Action::ToggleFullscreen);
+        }
+        if code == KeyCode::Space {
+            if !pressed {
+                self.fast_forward_held = false;
+            } else if self.session.as_ref().is_some_and(|s| !s.paused)
+                && !self.ui.as_ref().is_some_and(ui::Ui::overlay_open)
+            {
+                self.fast_forward_held = true;
+                return;
+            }
+        }
+        self.input.on_key(code, pressed);
     }
 
     fn is_bench(&self) -> bool {
@@ -238,6 +257,7 @@ impl App {
 
     /// Abre um jogo: detecta o sistema, prepara núcleo/BIOS e carrega.
     pub fn launch(&mut self, path: &std::path::Path) -> Result<()> {
+        self.fast_forward_held = false;
         self.session = None; // descarrega anterior
         let bench = self.is_bench();
         let t0 = Instant::now();
@@ -334,6 +354,7 @@ impl App {
     }
 
     pub fn end_session(&mut self) {
+        self.fast_forward_held = false;
         let read_only = self.config.read_only;
         if let Some(s) = self.session.take().filter(|_| !read_only) {
             let secs = s.started.elapsed().as_secs();
@@ -483,18 +504,25 @@ impl App {
                 }
                 s.rt.audio.clear();
             }
-            s.rt.set_frontend_paused(overlay_open || s.paused);
-            if !overlay_open && !s.paused {
+            let paused = overlay_open || s.paused;
+            if paused {
+                self.fast_forward_held = false;
+            }
+            s.rt.set_frontend_paused(paused);
+            s.rt.set_fast_forward(self.fast_forward_held);
+            if !paused {
                 for p in 0..crate::input::MAX_PORTS {
                     s.rt.pads[p] = self.input.pad(p, &s.remap, &s.stick_remap);
                 }
                 if let Some(sh) = &self.shot {
                     s.rt.pads[0].buttons |= sh.pad_buttons;
                 }
-                s.rt.run_frame();
-                if s.rt.shutdown {
-                    self.quit_game_requested();
-                    return;
+                for _ in 0..s.rt.frames_per_update() {
+                    s.rt.run_frame();
+                    if s.rt.shutdown {
+                        self.quit_game_requested();
+                        return;
+                    }
                 }
                 if s.last_sram.elapsed() > Duration::from_secs(5) {
                     s.rt.save_sram();
@@ -683,7 +711,12 @@ impl App {
             }
             let path = sh.dir.join(format!("{name}.png"));
             crate::ui::overlay::save_png(&path, sh.w, sh.h, flipped);
-            println!("captura: {}", path.display());
+            if let Some(s) = &self.session {
+                let video = &s.rt.video;
+                println!("captura: {} (quadro do núcleo: {}x{})", path.display(), video.frame_w, video.frame_h);
+            } else {
+                println!("captura: {}", path.display());
+            }
         }
     }
 
@@ -909,14 +942,12 @@ impl ApplicationHandler for App {
                     }
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => {
+            WindowEvent::Focused(false) => self.fast_forward_held = false,
+            WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     let pressed = event.state == ElementState::Pressed;
-                    if pressed && !event.repeat && code == winit::keyboard::KeyCode::F11 {
-                        self.handle_action(ui::Action::ToggleFullscreen);
-                    }
-                    if !event.repeat || !pressed {
-                        self.input.on_key(code, pressed);
+                    if !pressed || (!event.repeat && !(is_synthetic && code == KeyCode::Space)) {
+                        self.handle_key(code, pressed);
                     }
                 }
             }

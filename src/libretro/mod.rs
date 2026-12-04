@@ -118,6 +118,7 @@ pub struct Runtime {
     content_data: Vec<u8>,
     frame_time_cb: Option<retro_frame_time_callback>,
     last_frame_time: Option<Instant>,
+    pub fast_forward: bool,
     audio_cb: Option<retro_audio_callback>,
     pub disk: Option<retro_disk_control_ext_callback>,
     keyboard_cb: retro_keyboard_event_t,
@@ -174,12 +175,16 @@ unsafe extern "C" fn cb_video_refresh(data: *const c_void, w: c_uint, h: c_uint,
 }
 
 unsafe extern "C" fn cb_audio_sample(l: i16, rr: i16) {
-    rt().audio.push(&[l, rr]);
+    let r = rt();
+    if !r.fast_forward {
+        r.audio.push(&[l, rr]);
+    }
 }
 
 unsafe extern "C" fn cb_audio_batch(data: *const i16, frames: usize) -> usize {
-    if !data.is_null() && frames > 0 {
-        rt().audio.push(std::slice::from_raw_parts(data, frames * 2));
+    let r = rt();
+    if !r.fast_forward && !data.is_null() && frames > 0 {
+        r.audio.push(std::slice::from_raw_parts(data, frames * 2));
     }
     frames
 }
@@ -480,14 +485,14 @@ unsafe extern "C" fn cb_environment(cmd: c_uint, data: *mut c_void) -> bool {
         }
         GET_FASTFORWARDING => {
             if !data.is_null() {
-                *(data as *mut bool) = false;
+                *(data as *mut bool) = r.fast_forward;
             }
             true
         }
         GET_THROTTLE_STATE => {
             let t = &mut *(data as *mut retro_throttle_state);
-            t.mode = 5; // VSYNC
-            t.rate = r.av.timing.fps as f32;
+            t.mode = if r.fast_forward { 2 } else { 5 }; // FAST_FORWARD / VSYNC
+            t.rate = (r.fps() * f64::from(r.frames_per_update())) as f32;
             true
         }
         GET_TARGET_REFRESH_RATE => {
@@ -586,6 +591,9 @@ unsafe extern "C" fn cb_environment(cmd: c_uint, data: *mut c_void) -> bool {
             r.av.geometry.base_width = g.base_width;
             r.av.geometry.base_height = g.base_height;
             r.av.geometry.aspect_ratio = g.aspect_ratio;
+            if r.core_name == "zeebx" && g.base_width > 0 && g.base_height > 0 {
+                r.video.integer_base = Some((g.base_width, g.base_height));
+            }
             r.video.aspect = aspect_of(&r.av.geometry);
             r.geometry_changed = true;
             true
@@ -698,6 +706,9 @@ fn hash64(d: &[u8]) -> u64 {
 
 impl Runtime {
     fn apply_av(&mut self, av: retro_system_av_info) {
+        if self.core_name == "zeebx" && av.geometry.base_width > 0 && av.geometry.base_height > 0 {
+            self.video.integer_base = Some((av.geometry.base_width, av.geometry.base_height));
+        }
         let grow = av.geometry.max_width > self.av.geometry.max_width || av.geometry.max_height > self.av.geometry.max_height;
         self.av = av;
         self.video.aspect = aspect_of(&av.geometry);
@@ -803,6 +814,7 @@ impl Runtime {
                 content_data: Vec::new(),
                 frame_time_cb: None,
                 last_frame_time: None,
+                fast_forward: false,
                 audio_cb: None,
                 disk: None,
                 keyboard_cb: None,
@@ -924,14 +936,25 @@ impl Runtime {
         }
     }
 
+    pub fn set_fast_forward(&mut self, enabled: bool) {
+        if self.fast_forward != enabled {
+            self.fast_forward = enabled;
+            self.last_frame_time = None;
+        }
+    }
+
+    pub fn frames_per_update(&self) -> u32 {
+        if self.fast_forward { 2 } else { 1 }
+    }
+
     pub fn run_frame(&mut self) {
         unsafe {
             if let Some(ft) = self.frame_time_cb {
                 if let Some(cb) = ft.callback {
                     let now = Instant::now();
                     let usec = match self.last_frame_time {
-                        Some(t) => now.duration_since(t).as_micros() as i64,
-                        None => ft.reference,
+                        Some(t) if !self.fast_forward => now.duration_since(t).as_micros() as i64,
+                        _ => ft.reference,
                     };
                     self.last_frame_time = Some(now);
                     cb(usec);

@@ -1,0 +1,343 @@
+diff --git a/frontends/libretro/src/lib.rs b/frontends/libretro/src/lib.rs
+index 06c392f..194770a 100644
+--- a/frontends/libretro/src/lib.rs
++++ b/frontends/libretro/src/lib.rs
+@@ -30,6 +30,9 @@ const API_VERSION: u32 = 1;
+ /// The amount delivered per call is **not** fixed: it comes from the virtual time that passed since
+ /// the previous call. See `retro_run`.
+ const SAMPLE_RATE: u32 = 44_100;
++const ENV_SET_SYSTEM_AV_INFO: u32 = 32;
++const ENV_GET_FASTFORWARDING: u32 = 49 | 0x10000;
++const ENV_GET_THROTTLE_STATE: u32 = 71 | 0x10000;
+ 
+ /// Pixel format negotiated with the frontend, in `retro_pixel_format`.
+ const PIXEL_FORMAT_RGB565: u32 = 2;
+@@ -746,6 +749,9 @@ struct Core {
+     /// Whether turning on hardware rendering was already attempted. Only once: a context that did
+     /// not come will not come on the next frame. See [`enable_gpu`].
+     gpu_enabled: bool,
++    frontend_max: (u32, u32),
++    last_video_request: Option<(u32, u32)>,
++    last_run: Option<std::time::Instant>,
+     /// The frameskip policy chosen now; see [`Frameskip`].
+     frameskip: Frameskip,
+     /// The phase of the fixed skip and of the 30 FPS half presentation: how many frames have gone
+@@ -1699,7 +1705,7 @@ unsafe fn register_core_options() {
+                 key: c"zeebx_resolucao_interna".as_ptr(),
+                 desc: c"3D internal resolution".as_ptr(),
+                 desc_categorized: c"Internal resolution".as_ptr(),
+-                info: c"The resolution the 3D is drawn at, per side. The frame delivered to the frontend stays 640x480, and shaders and aspect ratio do not change. Below 1x (0.5x, 0.25x) the drawing comes out smaller and is scaled up at presentation: it relieves the processor, and it is what suits a weak device; the image gets blockier. Above 1x it is supersampling: it smooths polygon edges, costs memory and fill, and only applies with the GPU rasterizer. **This option does not change the size of the image on screen**: the console delivers 640x480 and the frontend is what scales it; with integer scaling on in RetroArch (Integer Scale) it is only presented in multiples of 640x480, which on a 1080p screen gives 1280x960 with borders. To fill the screen, turn integer scaling off there. Applies right away.".as_ptr(),
++                info: c"The resolution the 3D is drawn at, per side. The picture keeps its native aspect ratio. When the frontend supports a larger framebuffer, video is delivered at the selected resolution. Below 1x (0.5x, 0.25x) the drawing comes out smaller and is scaled up at presentation: it relieves the processor, and it is what suits a weak device; the image gets blockier. Above 1x it is supersampling: it smooths polygon edges, costs memory and fill, and only applies with the GPU rasterizer. The framing stays the same. Applies right away.".as_ptr(),
+                 info_categorized: c"Below 1x relieves the processor; above 1x is supersampling and only applies on the GPU. The Handheld profile fixes this at 0.5x and overrides this option.".as_ptr(),
+                 category_key: c"video".as_ptr(),
+                 values: scale_values,
+@@ -2433,19 +2439,21 @@ pub unsafe extern "C" fn retro_get_system_av_info(info: *mut RetroSystemAvInfo)
+     // **A phone game is its phone's screen**, not the console's: Devil May Cry is 240×400, 3:5.
+     // The frontend asks for this after `retro_load_game`, so the session already knows the game.
+     // See `Session::display_screen`.
+-    let (width, height) = core()
++    let ((width, height), (max_width, max_height)) = core()
+         .lock()
+         .ok()
+-        .and_then(|guard| guard.as_ref().map(|CoreState(state)| state.session.display_size()))
+-        .unwrap_or((640, 480));
++        .and_then(|guard| {
++            guard.as_ref().map(|CoreState(state)| (state.session.display_size(), state.frontend_max))
++        })
++        .unwrap_or(((640, 480), (640, 480)));
+     // SAFETY: the frontend passed a valid pointer to fill in.
+     unsafe {
+         *info = RetroSystemAvInfo {
+             geometry: RetroGameGeometry {
+                 base_width: width,
+                 base_height: height,
+-                max_width: 640,
+-                max_height: 480,
++                max_width,
++                max_height,
+                 aspect_ratio: width as f32 / height as f32,
+             },
+             timing: RetroSystemTiming {
+@@ -2680,6 +2688,9 @@ unsafe fn load(
+ 
+     let mut core = Core {
+         gpu_enabled: false,
++        frontend_max: (640, 480),
++        last_video_request: None,
++        last_run: None,
+         frameskip: Frameskip::Off,
+         skip: SkipCounter::default(),
+         frameskip_callback_requested: false,
+@@ -2827,6 +2838,56 @@ fn switch_to(state: &mut Core, path: &Path, opened_via_z_wheel: bool) -> Result<
+     Ok(())
+ }
+ 
++#[repr(C)]
++struct RetroThrottleState {
++    mode: u32,
++    rate: f32,
++}
++
++fn frame_speed(limit: FpsLimit) -> Option<f32> {
++    let mut fast_forward = false;
++    let supported = unsafe {
++        environ(ENV_GET_FASTFORWARDING, (&mut fast_forward as *mut bool).cast())
++    };
++    if !supported || !fast_forward {
++        return limit.limit_speed().then_some(1.0);
++    }
++    let mut throttle = RetroThrottleState { mode: 0, rate: 0.0 };
++    let supported = unsafe {
++        environ(ENV_GET_THROTTLE_STATE, (&mut throttle as *mut RetroThrottleState).cast())
++    };
++    (supported && throttle.rate.is_finite() && throttle.rate > 60.0)
++        .then_some(throttle.rate / 60.0)
++}
++
++fn negotiate_video_scale(state: &mut Core) -> u32 {
++    let (width, height) = state.session.display_size();
++    let scale = state.session.internal_resolution() as u32;
++    if (width, height) != (640, 480) || scale == 1 {
++        return 1;
++    }
++    let size = (width * scale, height * scale);
++    if (size.0 > state.frontend_max.0 || size.1 > state.frontend_max.1)
++        && state.last_video_request != Some(size)
++    {
++        state.last_video_request = Some(size);
++        let mut info = RetroSystemAvInfo {
++            geometry: RetroGameGeometry {
++                base_width: width,
++                base_height: height,
++                max_width: size.0,
++                max_height: size.1,
++                aspect_ratio: width as f32 / height as f32,
++            },
++            timing: RetroSystemTiming { fps: 60.0, sample_rate: SAMPLE_RATE as f64 },
++        };
++        if unsafe { environ(ENV_SET_SYSTEM_AV_INFO, (&mut info as *mut RetroSystemAvInfo).cast()) } {
++            state.frontend_max = size;
++        }
++    }
++    if size.0 <= state.frontend_max.0 && size.1 <= state.frontend_max.1 { scale } else { 1 }
++}
++
+ /// `retro_run`: one virtual frame, one video frame and the corresponding audio.
+ #[unsafe(no_mangle)]
+ pub extern "C" fn retro_run() {
+@@ -2918,6 +2979,16 @@ pub extern "C" fn retro_run() {
+                 warning("Zeebx: the frontend switched the video context; continuing on the processor");
+             }
+         }
++        if state.last_run.is_some_and(|last| last.elapsed() > std::time::Duration::from_millis(250)) {
++            // The frontend stops calling us while paused. Its pause is outside the guest clock.
++            state.session.restart_frame_pacing();
++        }
++        let rate = frame_speed(state.fps_limit);
++        let output_scale = if gpu().is_some() { negotiate_video_scale(state) } else { 1 };
++        if GPU_LOST.load(std::sync::atomic::Ordering::Relaxed) {
++            // Changing the geometry may recreate the frontend's GL context.
++            return;
++        }
+         // In GPU mode, the drawing target is the framebuffer the frontend indicates **on each
+         // frame**: it may change.
+         if let Some(get_framebuffer) = GPU_OFFER
+@@ -2927,7 +2998,7 @@ pub extern "C" fn retro_run() {
+             && gpu().is_some()
+         {
+             let fbo = unsafe { get_framebuffer() };
+-            state.session.draw_to_fbo(Some(fbo));
++            state.session.draw_to_fbo_scaled(fbo, output_scale as usize);
+         }
+         // Keys the frontend delivered since the last frame. The callback only queues; here they go
+         // into the guest, on the core's normal thread.
+@@ -3011,7 +3082,7 @@ pub extern "C" fn retro_run() {
+         if !state.session.show_intermediate_frame()
+             && let Step::Stopped = state
+                 .session
+-                .run_frame(state.fps_limit.limit_speed())
++                .run_frame_at_speed(rate)
+         {
+             if !state.stopped {
+                 state.stopped = true;
+@@ -3144,8 +3215,8 @@ pub extern "C" fn retro_run() {
+         (
+             frame_buf,
+             sound,
+-            width,
+-            height,
++            if on_gpu { width * output_scale } else { width },
++            if on_gpu { height * output_scale } else { height },
+             duplicate,
+             borrowed,
+             on_gpu,
+@@ -3216,6 +3287,7 @@ pub extern "C" fn retro_run() {
+             let limit = (SAMPLE_RATE as usize / 2) * 2;
+             surplus.truncate(limit);
+             state.pending_audio = surplus;
++            state.last_run = Some(std::time::Instant::now());
+             if state.stopped {
+                 state.frames_after_stop += 1;
+                 // Two seconds of a still screen are enough to see the outcome and the log.
+diff --git a/src/machine/gl.rs b/src/machine/gl.rs
+index 3b34ccd..b66f365 100644
+--- a/src/machine/gl.rs
++++ b/src/machine/gl.rs
+@@ -1336,6 +1336,14 @@ impl<C: CpuBackend> Machine<C> {
+         self.gl.draw_to_fbo(fbo);
+     }
+ 
++    pub(crate) fn internal_resolution(&self) -> usize {
++        self.gl.scale()
++    }
++
++    pub(crate) fn draw_to_fbo_scaled(&mut self, fbo: u32, output_scale: usize) {
++        self.gl.draw_to_fbo_scaled(Some(fbo), output_scale);
++    }
++
+     /// The window painted on the borrowed context. See [`Rasterizer::resume_context`].
+     pub fn resume_context(&mut self) {
+         self.gl.resume_context();
+diff --git a/src/session.rs b/src/session.rs
+index 1f758eb..ac4e121 100644
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -1073,11 +1073,19 @@ impl Session {
+     /// depends on how fast the host executes. [`Session::step`] remains the window's path, which
+     /// has to hand control back to the operating system from time to time.
+     pub fn run_frame(&mut self, limit_speed: bool) -> Step {
++        self.run_frame_at_speed(limit_speed.then_some(1.0))
++    }
++
++    pub fn restart_frame_pacing(&mut self) {
++        self.anchor();
++    }
++
++    pub fn run_frame_at_speed(&mut self, rate: Option<f32>) -> Step {
+         if self.stopped.is_some() {
+             return Step::Stopped;
+         }
+-        self.set_ratio(limit_speed.then_some(1.0));
+-        if limit_speed {
++        self.set_ratio(rate);
++        if let Some(rate) = rate {
+             // The desktop applies the same throttle by returning `Step::Ahead` to the window.
+             // Libretro has no asynchronous pass that can receive "come back later": `retro_run`
+             // has to return a frame in this call. Sleeping **before** advancing is the correct
+@@ -1088,7 +1096,7 @@ impl Session {
+             // Fifty ms is a defensive ceiling against an anomalous jump of the virtual clock during
+             // loading. In the normal case the lead is one period (16–17 ms); without the ceiling a
+             // ROM that got seconds ahead would freeze the frontend in a single call.
+-            let wait = self.ahead_ms().min(50);
++            let wait = (self.ahead_ms() as f32 / rate).min(50.0) as u64;
+             if wait > 0 {
+                 std::thread::sleep(Duration::from_millis(wait));
+             }
+@@ -2074,6 +2082,14 @@ impl Session {
+         self.machine.draw_to_fbo(fbo);
+     }
+ 
++    pub fn internal_resolution(&self) -> usize {
++        self.machine.internal_resolution()
++    }
++
++    pub fn draw_to_fbo_scaled(&mut self, fbo: u32, output_scale: usize) {
++        self.machine.draw_to_fbo_scaled(fbo, output_scale);
++    }
++
+     /// Signals that the window painted on the borrowed GL context since the last step.
+     ///
+     /// Whoever shares the context with the engine calls this once per frame, before the game
+diff --git a/src/video/gpu.rs b/src/video/gpu.rs
+index 092107d..413d6cc 100644
+--- a/src/video/gpu.rs
++++ b/src/video/gpu.rs
+@@ -692,6 +692,7 @@ pub struct GpuState {
+     /// `Some(0)` is the frontend's default framebuffer — which `glow` writes as `None` in `bind`.
+     /// See [`Rasterizer::draw_to_fbo`].
+     external_fbo: Option<u32>,
++    frontend_scale: usize,
+     /// Whether the depth and stencil attachments are discarded after the frame. See
+     /// [`GpuState::set_tile_discard`].
+     discard_tiles: bool,
+@@ -844,6 +845,7 @@ impl GpuState {
+             ratio: None,
+             in_perspective: false,
+             external_fbo: None,
++            frontend_scale: 1,
+             mirror: std::cell::Cell::new(Mirror::default()),
+             state_sends: std::cell::Cell::new(0),
+             state_savings: std::cell::Cell::new(0),
+@@ -1494,8 +1496,8 @@ impl GpuState {
+         let Some(dest) = self.frame.as_ref().filter(|_| !self.gpu.is_dead()) else {
+             return;
+         };
+-        // Libretro's framebuffer has the advertised size. Resolve supersampling
+-        // over the whole native frame, or expand a surface explicitly scaled by EGL.
++        // Preserve the render resolution when the frontend accepts a larger framebuffer.
++        // With a native-size target, resolve supersampling into the advertised rectangle.
+         let (fw, fh) = dest.measured;
+         let (source_w, source_h) = if self.state.stretched_surface() {
+             self.state.surface()
+@@ -1519,8 +1521,8 @@ impl GpuState {
+                 height as i32,
+                 0,
+                 0,
+-                fw as i32,
+-                fh as i32,
++                (fw * self.frontend_scale) as i32,
++                (fh * self.frontend_scale) as i32,
+                 glow::COLOR_BUFFER_BIT,
+                 glow::LINEAR,
+             );
+@@ -3068,12 +3070,13 @@ impl Rasterizer for GpuState {
+         Some(color.0.get())
+     }
+ 
+-    fn draw_to_fbo(&mut self, fbo: Option<u32>) {
++    fn draw_to_fbo_scaled(&mut self, fbo: Option<u32>, output_scale: usize) {
+         if fbo.is_some() {
+             self.forget_mirror();
+             self.gpu.forget_bound();
+         }
+         self.external_fbo = fbo;
++        self.frontend_scale = output_scale;
+     }
+ 
+     /// **The core's VAO must not stay bound when the frontend draws.** `e6a436e` stopped unbinding
+@@ -4045,6 +4048,10 @@ impl Rasterizer for GpuState {
+         self.hand_back_context();
+     }
+ 
++    fn scale(&self) -> usize {
++        self.scale
++    }
++
+     fn set_scale(&mut self, scale: usize) {
+         // Without a reliable blit there is no downscaling of the big frame, and scaling is exactly
+         // that: the larger drawing reduced before any read. Staying at 1x is the right answer.
+diff --git a/src/video/rasterizer.rs b/src/video/rasterizer.rs
+index 1d83df7..4b46dca 100644
+--- a/src/video/rasterizer.rs
++++ b/src/video/rasterizer.rs
+@@ -849,7 +849,11 @@ pub trait Rasterizer {
+     ///
+     /// **In software there is nothing to do**: it draws in memory, and the frame goes out through
+     /// the usual [`Self::frame_rgb565`]. That is what lets the same engine serve both paths.
+-    fn draw_to_fbo(&mut self, _fbo: Option<u32>) {}
++    fn draw_to_fbo(&mut self, fbo: Option<u32>) {
++        self.draw_to_fbo_scaled(fbo, 1);
++    }
++    /// Supplies a frontend framebuffer sized for the given multiple of the native frame.
++    fn draw_to_fbo_scaled(&mut self, _fbo: Option<u32>, _output_scale: usize) {}
+ 
+     /// The frame texture on the GPU, when it won't be read back by the CPU.
+     ///
+@@ -917,6 +921,7 @@ pub trait Rasterizer {
+     /// sees 640×480: viewport, pixel reads and frame copies are converted. Only the GPU can do
+     /// this; in software the cost would grow with the square of the factor, and it ignores it.
+     fn set_scale(&mut self, _scale: usize) {}
++    fn scale(&self) -> usize { 1 }
+ 
+     /// **Experimental.** Renders perspective 3D at a wider aspect ratio than the console's 4:3,
+     /// widening the horizontal field of view instead of stretching. `None` is native.

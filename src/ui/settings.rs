@@ -151,7 +151,7 @@ impl SettingsState {
                 Retro => (IC_TV, tr("Fundo retrô no menu"), Some(onoff(cfg.retro_ui).into())),
                 Vsync => (IC_SYNC, tr("Sincronia vertical (VSync)"), Some(onoff(cfg.vsync).into())),
                 Fps => (IC_INFO, tr("Mostrar FPS"), Some(onoff(cfg.show_fps).into())),
-                Fullscreen => (IC_TV, tr("Tela cheia"), Some(onoff(cfg.fullscreen).into())),
+                Fullscreen => (IC_TV, tr("Modo de exibição"), Some(tr(if cfg.fullscreen { "Tela cheia" } else { "Janela" }).into())),
                 Volume => (IC_VOLUME, tr("Volume"), Some(format!("{:.0}%", cfg.volume * 100.0))),
                 Sound => (IC_VOLUME, tr("Som"), Some(if cfg.muted { tr("Mudo").into() } else { tr("Ligado").into() })),
                 Controls => (IC_GAME, tr("Controles"), None),

@@ -366,9 +366,14 @@ impl Ui {
                     self.badge = None;
                 }
             }
-            if cfg.show_fps {
+            let status = if cfg.show_fps {
                 let fps = s.fps_counter.2;
-                fg.text(pos2(screen.right() - m.px(24.0), screen.top() + m.px(18.0)), Align2::RIGHT_TOP, format!("{fps:.0} fps"), bold(m.px(22.0)), Color32::from_rgb(120, 255, 160));
+                Some(if s.rt.fast_forward { format!("2× · {fps:.0} fps") } else { format!("{fps:.0} fps") })
+            } else {
+                s.rt.fast_forward.then(|| "2×".to_owned())
+            };
+            if let Some(status) = status {
+                fg.text(pos2(screen.right() - m.px(24.0), screen.top() + m.px(18.0)), Align2::RIGHT_TOP, status, bold(m.px(22.0)), Color32::from_rgb(120, 255, 160));
             }
             self.draw_toasts(&fg, &m);
             return out;

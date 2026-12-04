@@ -33,6 +33,7 @@ enum Item {
     Load,
     Filter,
     Scaling,
+    Fullscreen,
     Framing,
     Controls,
     Options,
@@ -103,7 +104,7 @@ impl Overlay {
     }
 
     fn items(s: &Session) -> Vec<Item> {
-        let mut v = vec![Item::Resume, Item::Save, Item::Load, Item::Filter, Item::Scaling, Item::Framing, Item::Controls];
+        let mut v = vec![Item::Resume, Item::Save, Item::Load, Item::Filter, Item::Scaling, Item::Fullscreen, Item::Framing, Item::Controls];
         if !s.rt.options.defs.is_empty() {
             v.push(Item::Options);
         }
@@ -230,6 +231,7 @@ impl Overlay {
                                 cfg.scaling = sc;
                                 out.push(Action::SaveConfig);
                             }
+                            Item::Fullscreen => out.push(Action::ToggleFullscreen),
                             Item::Disc => {
                                 if let Some((cur, n)) = s.rt.disk_info() {
                                     let d = if dir == 0 { 1 } else { dir };
@@ -435,8 +437,11 @@ impl Overlay {
             Page::XboxContent | Page::Framing => {}
             Page::Main => {
                 let row_h = m.px(66.0);
-                for (i, it) in items.iter().enumerate() {
-                    let r = Rect::from_min_size(pos2(left - m.px(10.0), top + m.px(130.0) + i as f32 * row_h), vec2(m.px(640.0), row_h - m.px(8.0)));
+                let list_y = top + m.px(130.0);
+                let visible = ((scr.bottom() - m.px(80.0) - list_y) / row_h).floor().max(1.0) as usize;
+                let first = self.sel.saturating_sub(visible / 2).min(items.len().saturating_sub(visible));
+                for (i, it) in items.iter().enumerate().skip(first).take(visible) {
+                    let r = Rect::from_min_size(pos2(left - m.px(10.0), list_y + (i - first) as f32 * row_h), vec2(m.px(640.0), row_h - m.px(8.0)));
                     let foc = if i == self.sel { 1.0 } else { 0.0 };
                     let (ic, label, val): (&str, &str, Option<String>) = match it {
                         Item::Resume => (IC_PLAY, tr("Continuar"), None),
@@ -444,6 +449,7 @@ impl Overlay {
                         Item::Load => (IC_LOAD, tr("Carregar estado"), None),
                         Item::Filter => (IC_TV, tr("Filtro de tela"), Some(tr(s.rt.video.filter.label()).into())),
                         Item::Scaling => (IC_TV, tr("Escala"), Some(tr(s.rt.video.scaling.label()).into())),
+                        Item::Fullscreen => (IC_TV, tr("Modo de exibição"), Some(tr(if cfg.fullscreen { "Tela cheia" } else { "Janela" }).into())),
                         Item::Framing => (IC_TUNE, tr("Enquadramento"), Some(format!("{}%", s.rt.video.framing.zoom))),
                         Item::Controls => (IC_GAME, tr("Controles"), None),
                         Item::Options => (IC_TUNE, tr("Opções do sistema"), None),
