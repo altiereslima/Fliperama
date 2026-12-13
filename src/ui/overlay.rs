@@ -6,6 +6,7 @@ use super::theme::*;
 use super::widgets::*;
 use super::*;
 use crate::app::Session;
+use crate::capture::Resolution;
 use crate::config::Config;
 use crate::gfx::{Filter, Framing, Scaling};
 use crate::input::{Input, Nav, DEFAULT_REMAP, DEFAULT_STICK_REMAP, PHYS_COUNT, UNMAPPED};
@@ -31,6 +32,7 @@ enum Item {
     Resume,
     Save,
     Load,
+    CaptureScreen,
     Filter,
     Scaling,
     Fullscreen,
@@ -104,7 +106,10 @@ impl Overlay {
     }
 
     fn items(s: &Session) -> Vec<Item> {
-        let mut v = vec![Item::Resume, Item::Save, Item::Load, Item::Filter, Item::Scaling, Item::Fullscreen, Item::Framing, Item::Controls];
+        let mut v = vec![
+            Item::Resume, Item::Save, Item::Load, Item::CaptureScreen, Item::Filter,
+            Item::Scaling, Item::Fullscreen, Item::Framing, Item::Controls,
+        ];
         if !s.rt.options.defs.is_empty() {
             v.push(Item::Options);
         }
@@ -199,6 +204,17 @@ impl Overlay {
                             }
                             Item::Save if *nav == Nav::Accept => self.page = Page::Save,
                             Item::Load if *nav == Nav::Accept => self.page = Page::Load,
+                            Item::CaptureScreen => {
+                                if *nav == Nav::Accept {
+                                    out.push(Action::CaptureScreen);
+                                } else {
+                                    cfg.capture_resolution = match cfg.capture_resolution {
+                                        Resolution::Native => Resolution::Screen,
+                                        Resolution::Screen => Resolution::Native,
+                                    };
+                                    out.push(Action::SaveConfig);
+                                }
+                            }
                             Item::Framing if *nav == Nav::Accept => self.page = Page::Framing,
                             Item::Controls if *nav == Nav::Accept => {
                                 self.page = Page::Controls;
@@ -436,9 +452,10 @@ impl Overlay {
         match self.page {
             Page::XboxContent | Page::Framing => {}
             Page::Main => {
-                let row_h = m.px(66.0);
                 let list_y = top + m.px(130.0);
-                let visible = ((scr.bottom() - m.px(80.0) - list_y) / row_h).floor().max(1.0) as usize;
+                let list_height = scr.bottom() - m.px(80.0) - list_y;
+                let visible = ((list_height / m.px(54.0)) as usize).clamp(1, items.len());
+                let row_h = (list_height / visible as f32).min(m.px(66.0));
                 let first = self.sel.saturating_sub(visible / 2).min(items.len().saturating_sub(visible));
                 for (i, it) in items.iter().enumerate().skip(first).take(visible) {
                     let r = Rect::from_min_size(pos2(left - m.px(10.0), list_y + (i - first) as f32 * row_h), vec2(m.px(640.0), row_h - m.px(8.0)));
@@ -447,6 +464,19 @@ impl Overlay {
                         Item::Resume => (IC_PLAY, tr("Continuar"), None),
                         Item::Save => (IC_SAVE, tr("Salvar estado"), None),
                         Item::Load => (IC_LOAD, tr("Carregar estado"), None),
+                        Item::CaptureScreen => {
+                            let name = match cfg.capture_resolution {
+                                Resolution::Native => tr("Original"),
+                                Resolution::Screen => tr("Tela"),
+                            };
+                            let [width, height] = cfg.capture_resolution.size(&s.rt.video);
+                            let value = if width > 0 && height > 0 {
+                                format!("{name} · {width} × {height}")
+                            } else {
+                                name.to_owned()
+                            };
+                            (IC_CAMERA, tr("Capturar tela"), Some(value))
+                        }
                         Item::Filter => (IC_TV, tr("Filtro de tela"), Some(tr(s.rt.video.filter.label()).into())),
                         Item::Scaling => (IC_TV, tr("Escala"), Some(tr(s.rt.video.scaling.label()).into())),
                         Item::Fullscreen => (IC_TV, tr("Modo de exibição"), Some(tr(if cfg.fullscreen { "Tela cheia" } else { "Janela" }).into())),
@@ -466,6 +496,8 @@ impl Overlay {
                     p.text(pos2(r.center().x, r.top() + m.px(80.0)), Align2::CENTER_CENTER, tr("Sair do jogo?"), bold(m.px(36.0)), TEXT);
                     p.text(pos2(r.center().x, r.top() + m.px(130.0)), Align2::CENTER_CENTER, tr("O progresso salvo no jogo é mantido."), regular(m.px(22.0)), MUTED);
                     hints(p, m, &[("A", tr("Sair")), ("B", tr("Cancelar"))]);
+                } else if items.get(self.sel) == Some(&Item::CaptureScreen) {
+                    hints(p, m, &[("A", tr("Capturar tela")), ("‹ ›", tr("Resolução")), ("Print Screen", tr("Atalho")), ("B", tr("Voltar ao jogo"))]);
                 } else {
                     hints(p, m, &[("A", tr("Selecionar")), ("‹ ›", tr("Mudar")), ("B", tr("Voltar ao jogo"))]);
                 }

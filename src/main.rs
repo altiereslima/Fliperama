@@ -5,6 +5,7 @@ mod app;
 mod associations;
 mod assets;
 mod audio;
+mod capture;
 mod config;
 mod crash;
 mod detect;

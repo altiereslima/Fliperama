@@ -2,6 +2,7 @@
 
 use crate::assets::Assets;
 use crate::audio::AudioOut;
+use crate::capture::{self, Resolution};
 use crate::config::Config;
 use crate::detect::{self, Detection};
 use crate::gfx::Video;
@@ -23,7 +24,7 @@ use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{KeyCode, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 pub enum Mode {
@@ -34,7 +35,8 @@ pub enum Mode {
     Shot(PathBuf, Vec<String>),
 }
 
-/// Roteiro de captura: `nav:Down`, `pad:Start`, `wait:N`, `shot:nome`, `launch:caminho`, `run:N`, `fps`.
+/// Roteiro de captura: `nav:Down`, `pad:Start`, `wait:N`, `shot:nome`, `raw:nome`, `native:nome`,
+/// `launch:caminho`, `run:N`, `fps`.
 pub struct ShotState {
     dir: PathBuf,
     script: std::collections::VecDeque<String>,
@@ -43,6 +45,12 @@ pub struct ShotState {
     fbo: glow::Framebuffer,
     w: u32,
     h: u32,
+}
+
+enum ShotCapture {
+    Composed(String),
+    Raw(String),
+    Native(String),
 }
 
 #[derive(Clone, Copy)]
@@ -78,6 +86,7 @@ pub struct Session {
     pub det: Detection,
     pub started: Instant,
     pub paused: bool,
+    pending_capture: Option<Resolution>,
     pub last_sram: Instant,
     pub deadline: Instant,
     pub fps_counter: (Instant, u64, f64),
@@ -114,6 +123,7 @@ pub struct App {
     cursor_shown: bool,
     mouse_active: bool,
     fast_forward_held: bool,
+    print_screen_held: bool,
 }
 
 impl App {
@@ -141,10 +151,35 @@ impl App {
             cursor_shown: true,
             mouse_active: true,
             fast_forward_held: false,
+            print_screen_held: false,
+        }
+    }
+
+    fn save_screenshot(session: &Session, resolution: Resolution) -> String {
+        let root = paths::data_dir().join(match resolution {
+            Resolution::Native => "capturas-nativas",
+            Resolution::Screen => "capturas-tela",
+        });
+        match capture::save(session, &root, &session.det.title(), resolution) {
+            Ok(path) => {
+                log::info!("captura de tela salva em {}", path.display());
+                let [width, height] = resolution.size(&session.rt.video);
+                crate::i18n::text("Captura salva · {} × {}", &[&width, &height])
+            }
+            Err(error) => {
+                log::warn!("falha na captura de tela: {error:#}");
+                crate::i18n::tr("Não foi possível salvar a captura de tela").into()
+            }
         }
     }
 
     fn handle_key(&mut self, code: KeyCode, pressed: bool) {
+        if code == KeyCode::F8 && self.session.is_some() {
+            if pressed {
+                self.handle_action(ui::Action::CaptureScreen);
+            }
+            return;
+        }
         if code == KeyCode::F11 && pressed {
             self.handle_action(ui::Action::ToggleFullscreen);
         }
@@ -327,6 +362,7 @@ impl App {
             det,
             started: t0,
             paused: false,
+            pending_capture: None,
             last_sram: Instant::now(),
             deadline: Instant::now(),
             fps_counter: (Instant::now(), 0, fps),
@@ -540,6 +576,13 @@ impl App {
                 s.rt.geometry_changed = false;
             }
             unsafe { s.rt.video.draw(vw, vh) };
+            // O quadro apresentado já inclui filtro e enquadramento. A interface vem depois.
+            if let Some(resolution) = s.pending_capture.take() {
+                let message = Self::save_screenshot(s, resolution);
+                if let Some(ui) = &mut self.ui {
+                    ui.toast(message);
+                }
+            }
         } else {
             unsafe {
                 use glow::HasContext;
@@ -584,8 +627,11 @@ impl App {
             }
             eg.painter.paint_and_update_textures([vw, vh], out.pixels_per_point, &prims, &mut td);
         }
-        if let Some(name) = take_shot {
-            self.save_shot(&name);
+        match take_shot {
+            Some(ShotCapture::Composed(name)) => self.save_shot(&name),
+            Some(ShotCapture::Raw(name)) => self.save_raw_shot(&name),
+            Some(ShotCapture::Native(name)) => self.save_native_shot(&name),
+            None => {}
         }
         if let Some(g) = &self.gl {
             let _ = g.ctx.surface.swap_buffers(&g.ctx.main);
@@ -608,8 +654,8 @@ impl App {
         }
     }
 
-    /// Avança o roteiro de captura (modo --shot). Retorna o nome da captura a salvar.
-    fn step_script(&mut self, navs: &mut Vec<Nav>) -> Option<String> {
+    /// Avança o roteiro de captura do modo --shot.
+    fn step_script(&mut self, navs: &mut Vec<Nav>) -> Option<ShotCapture> {
         let sh = self.shot.as_mut()?;
         navs.clear();
         // simula 60 fps para as animações terminarem como na tela real
@@ -626,7 +672,9 @@ impl App {
         let (k, v) = cmd.split_once(':').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((cmd.clone(), String::new()));
         match k.as_str() {
             "wait" => sh.wait = v.parse().unwrap_or(10),
-            "shot" => return Some(v),
+            "shot" => return Some(ShotCapture::Composed(v)),
+            "raw" => return Some(ShotCapture::Raw(v)),
+            "native" => return Some(ShotCapture::Native(v)),
             "pad" => {
                 use crate::libretro::ffi::*;
                 let button = match v.as_str() {
@@ -695,28 +743,34 @@ impl App {
     fn save_shot(&self, name: &str) {
         let (Some(sh), Some(g)) = (&self.shot, &self.gl) else { return };
         unsafe {
-            use glow::HasContext;
-            let mut px = vec![0u8; (sh.w * sh.h * 4) as usize];
-            g.gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(sh.fbo));
-            g.gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
-            g.gl.read_pixels(0, 0, sh.w as i32, sh.h as i32, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px)));
-            g.gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
-            let row = (sh.w * 4) as usize;
-            let mut flipped = vec![0u8; px.len()];
-            for y in 0..sh.h as usize {
-                flipped[y * row..(y + 1) * row].copy_from_slice(&px[(sh.h as usize - 1 - y) * row..(sh.h as usize - y) * row]);
-            }
-            for p in flipped.chunks_exact_mut(4) {
-                p[3] = 255;
-            }
+            let Some(pixels) = crate::gfx::read_screen(&g.gl, Some(sh.fbo), sh.w, sh.h) else { return };
             let path = sh.dir.join(format!("{name}.png"));
-            crate::ui::overlay::save_png(&path, sh.w, sh.h, flipped);
+            crate::ui::overlay::save_png(&path, sh.w, sh.h, pixels);
             if let Some(s) = &self.session {
                 let video = &s.rt.video;
                 println!("captura: {} (quadro do núcleo: {}x{})", path.display(), video.frame_w, video.frame_h);
             } else {
                 println!("captura: {}", path.display());
             }
+        }
+    }
+
+    fn save_raw_shot(&self, name: &str) {
+        let (Some(sh), Some(session)) = (&self.shot, &self.session) else { return };
+        let Some((width, height, pixels)) = (unsafe { session.rt.video.capture_native() }) else {
+            log::warn!("captura sem filtro indisponível: {name}");
+            return;
+        };
+        let path = sh.dir.join(format!("{name}.png"));
+        crate::ui::overlay::save_png(&path, width, height, pixels);
+        println!("captura sem filtro: {} ({width}x{height})", path.display());
+    }
+
+    fn save_native_shot(&self, name: &str) {
+        let (Some(sh), Some(session)) = (&self.shot, &self.session) else { return };
+        match capture::save(session, &sh.dir, name, Resolution::Native) {
+            Ok(path) => println!("captura nativa: {}", path.display()),
+            Err(error) => log::warn!("falha na captura nativa: {error:#}"),
         }
     }
 
@@ -743,6 +797,11 @@ impl App {
                 }
             }
             ui::Action::CloseGame => self.quit_game_requested(),
+            ui::Action::CaptureScreen => {
+                if let Some(session) = &mut self.session {
+                    session.pending_capture = Some(self.config.capture_resolution);
+                }
+            }
             ui::Action::OpenCoreConfig => {
                 if let Some(s) = &self.session {
                     if let Err(error) = open_native_core_config(&s.det) {
@@ -942,11 +1001,21 @@ impl ApplicationHandler for App {
                     }
                 }
             }
-            WindowEvent::Focused(false) => self.fast_forward_held = false,
+            WindowEvent::Focused(false) => {
+                self.fast_forward_held = false;
+                self.print_screen_held = false;
+            }
             WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
-                if let PhysicalKey::Code(code) = event.physical_key {
-                    let pressed = event.state == ElementState::Pressed;
-                    if !pressed || (!event.repeat && !(is_synthetic && code == KeyCode::Space)) {
+                let pressed = event.state == ElementState::Pressed;
+                if event.physical_key == KeyCode::PrintScreen || event.logical_key == NamedKey::PrintScreen {
+                    // O Windows pode entregar apenas a soltura de Print Screen.
+                    let already_captured = self.print_screen_held;
+                    self.print_screen_held = pressed;
+                    if !is_synthetic && !event.repeat && !already_captured {
+                        self.handle_action(ui::Action::CaptureScreen);
+                    }
+                } else if let PhysicalKey::Code(code) = event.physical_key {
+                    if !pressed || (!event.repeat && !(is_synthetic && matches!(code, KeyCode::Space | KeyCode::F8))) {
                         self.handle_key(code, pressed);
                     }
                 }

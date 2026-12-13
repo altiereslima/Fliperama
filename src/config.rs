@@ -14,6 +14,7 @@ pub struct Config {
     pub roms_root: Vec<PathBuf>,
     pub filter: Filter,
     pub scaling: Scaling,
+    pub capture_resolution: crate::capture::Resolution,
     pub game_framing: BTreeMap<PathBuf, Framing>,
     /// Folha editável com o ícone do Zeebo abaixo do PC.
     pub zeebo_icon_sheet: Option<PathBuf>,
@@ -63,6 +64,7 @@ impl Default for Config {
             roms_root: Vec::new(),
             filter: Filter::Nitido,
             scaling: Scaling::Proporcao,
+            capture_resolution: crate::capture::Resolution::Native,
             game_framing: BTreeMap::new(),
             zeebo_icon_sheet: None,
             filter_per_system: BTreeMap::new(),
@@ -190,6 +192,34 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_filter_is_loaded_as_sharp_without_resetting_settings() {
+        let stored = r#"
+filter = "FiltroAntigo"
+show_fps = true
+
+[filter_per_system]
+nes = "OutroFiltroAntigo"
+megadrive = "Suave"
+"#;
+        let config: Config = toml::from_str(stored).unwrap();
+        assert!(config.show_fps);
+        assert_eq!(config.capture_resolution, crate::capture::Resolution::Native);
+        assert_eq!(config.filter, Filter::Nitido);
+        assert_eq!(config.filter_for("nes"), Filter::Nitido);
+        assert_eq!(config.filter_for("megadrive"), Filter::Suave);
+        let saved = toml::to_string(&config).unwrap();
+        assert!(!saved.contains("FiltroAntigo"));
+    }
+
+    #[test]
+    fn screen_capture_resolution_survives_restart() {
+        let mut config = Config::default();
+        config.capture_resolution = crate::capture::Resolution::Screen;
+        let reopened: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert_eq!(reopened.capture_resolution, crate::capture::Resolution::Screen);
+    }
 
     #[test]
     fn framing_is_restored_for_the_same_game_only() {

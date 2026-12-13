@@ -129,6 +129,7 @@ pub struct Runtime {
     pub shutdown: bool,
     pub frames: u64,
     pub video_frames: u64,
+    pub last_video_run: Option<u64>,
     pub first_frame: Option<Instant>,
     pub refresh_rate: f32,
     get_proc: Box<dyn Fn(&CStr) -> *const c_void>,
@@ -157,17 +158,22 @@ unsafe extern "C" fn cb_video_refresh(data: *const c_void, w: c_uint, h: c_uint,
     if data.is_null() || w == 0 || h == 0 {
         return; // quadro duplicado
     }
-    if data == HW_FRAME_BUFFER_VALID {
+    let accepted = if data == HW_FRAME_BUFFER_VALID {
         if let Some(vk) = r.vulkan.as_mut() {
-            if let Some((rgba, fw, fh)) = vk.read_frame(w, h) {
-                r.video.upload_rgba(rgba, fw, fh, false);
-            }
+            vk.read_frame(w, h).is_some_and(|frame| {
+                r.video.upload_rgba(frame.rgba, frame.width, frame.height, frame.source)
+            })
         } else {
-            r.video.hw_frame(w, h);
+            r.video.hw_frame(w, h)
         }
     } else {
-        r.video.upload_sw(data as *const u8, w, h, pitch, r.pixfmt);
+        r.video.upload_sw(data as *const u8, w, h, pitch, r.pixfmt)
+    };
+    if !accepted {
+        log::debug!("quadro rejeitado: {w}x{h}, pitch {pitch}");
+        return;
     }
+    r.last_video_run = Some(r.frames);
     r.video_frames += 1;
     if r.first_frame.is_none() {
         r.first_frame = Some(Instant::now());
@@ -824,6 +830,7 @@ impl Runtime {
                 shutdown: false,
                 frames: 0,
                 video_frames: 0,
+                last_video_run: None,
                 first_frame: None,
                 refresh_rate: p.refresh_rate,
                 get_proc: p.get_proc_address,

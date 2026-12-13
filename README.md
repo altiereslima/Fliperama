@@ -14,6 +14,15 @@ git lfs pull
 
 O script compila o frontend e as ferramentas de empacotamento, monta `target/core.bin` e incorpora o pacote em `dist/Fliperama.exe`. O executável gera o cache dos núcleos e das BIOS sob demanda. A opção `-Offline` usa as dependências do Cargo já disponíveis localmente.
 
+## Captura de tela
+
+Durante um jogo, abra o menu de pausa e selecione **Capturar tela**. Use **← / →** para escolher a resolução e **A** ou **Enter** para salvar. **Print Screen** e **F8** usam a última opção escolhida.
+
+- **Original** é o padrão. Salva os pixels recebidos do núcleo em `%APPDATA%\Fliperama\capturas-nativas`, sem aplicar o filtro ou o zoom do Fliperama. Para capturar em 1×, use a resolução interna nativa nas opções do núcleo quando disponível.
+- **Tela** inclui o filtro e o enquadramento na resolução da janela ou da tela cheia. Salva em `%APPDATA%\Fliperama\capturas-tela`.
+
+As duas opções excluem o menu e os avisos do Fliperama. Cada captura reúne `quadro.png` e `quadro.json` numa pasta do sistema. O [relatório de vídeo](docs/video-e-captura-nativa.md) detalha os formatos, o modo oculto e os testes.
+
 ## Estrutura
 
 - `src/` contém o frontend e as ferramentas `pack-core` e `embed-core`.

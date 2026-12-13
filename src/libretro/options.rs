@@ -1,7 +1,7 @@
 //! Opções de núcleo (v0, v1, v2 e variantes _INTL), persistidas por núcleo.
 
 use super::ffi::*;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::path::PathBuf;
@@ -27,6 +27,8 @@ pub struct Options {
     presets: HashMap<String, String>,
     /// Valor atual exposto ao núcleo (CString estável enquanto não mudar).
     current: HashMap<String, CString>,
+    /// Último valor devolvido quando o núcleo consultou cada opção.
+    queried: HashMap<String, String>,
     pub updated: bool,
     file: Option<PathBuf>,
     dirty: bool,
@@ -60,6 +62,7 @@ impl Options {
             saved,
             presets,
             current: HashMap::new(),
+            queried: HashMap::new(),
             updated: false,
             file: Some(file),
             dirty: false,
@@ -115,7 +118,21 @@ impl Options {
             let v = self.resolve(key)?;
             self.current.insert(key.to_string(), CString::new(v).ok()?);
         }
-        self.current.get(key).map(|c| c.as_ptr())
+        let value = self.current.get(key)?;
+        if let Ok(value) = value.to_str() {
+            if self.queried.get(key).map(String::as_str) != Some(value) {
+                self.queried.insert(key.to_owned(), value.to_owned());
+            }
+        }
+        Some(value.as_ptr())
+    }
+
+    pub fn exposed_values(&self) -> BTreeMap<&str, String> {
+        self.current.iter().map(|(key, value)| (key.as_str(), value.to_string_lossy().into_owned())).collect()
+    }
+
+    pub fn queried_values(&self) -> BTreeMap<&str, &str> {
+        self.queried.iter().map(|(key, value)| (key.as_str(), value.as_str())).collect()
     }
 
     pub fn value(&self, key: &str) -> Option<String> {

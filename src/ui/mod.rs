@@ -29,6 +29,7 @@ use widgets::*;
 pub enum Action {
     Launch(PathBuf),
     CloseGame,
+    CaptureScreen,
     Quit,
     SaveConfig,
     ToggleFullscreen,
@@ -51,6 +52,7 @@ pub const IC_PLAY: &str = "\u{E768}";
 pub const IC_STAR: &str = "\u{E735}";
 pub const IC_SAVE: &str = "\u{E74E}";
 pub const IC_LOAD: &str = "\u{E896}";
+pub const IC_CAMERA: &str = "\u{E722}";
 pub const IC_TUNE: &str = "\u{E9E9}";
 pub const IC_TV: &str = "\u{E7F4}";
 pub const IC_RESET: &str = "\u{E72C}";
