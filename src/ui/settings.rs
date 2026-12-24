@@ -170,7 +170,7 @@ impl SettingsState {
         if panel.width() > m.px(300.0) {
             glass(p, m, panel);
             let text: String = match ROWS[self.sel] {
-                Filter_ => tr("Nítido mantém os pixels definidos. Suave interpola. CRT imita as linhas de uma TV de tubo. LCD imita a tela de um portátil. Também dá para mudar durante o jogo.").into(),
+                Filter_ => tr("Nítido mantém os pixels definidos. Suave interpola. CRT imita as linhas de uma TV de tubo. LCD imita a tela de um portátil. Pixel AA suaviza o serrilhado das bordas sem borrar os pixels. Também dá para mudar durante o jogo.").into(),
                 Scaling_ => tr("Proporção original ocupa o máximo da tela sem distorcer. Escala inteira deixa todos os pixels do mesmo tamanho. Esticar ocupa a tela toda.").into(),
                 Retro => tr("Mosaico de consoles em pixel art passando devagar no fundo e linhas de varredura de TV de tubo.").into(),
                 Vsync => tr("Sincroniza com a taxa da tela para movimento sem tremores. Desligue apenas se a tela tiver uma taxa muito diferente da do console.").into(),

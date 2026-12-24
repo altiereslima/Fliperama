@@ -33,7 +33,13 @@ pub enum Mode {
     Bench(Vec<PathBuf>, BenchOpts),
     /// Captura oculta da interface (verificação visual): pasta de saída + roteiro.
     Shot(PathBuf, Vec<String>),
+    /// Prova do filtro Pixel AA contra as referências do Theme Hospital, numa
+    /// janela oculta: pasta das referências + pasta de saída.
+    PixelAaCheck(PathBuf, PathBuf),
 }
+
+/// Resultado do `--teste-pixel-aa` (verdadeiro se tudo bateu).
+pub static PIXEL_AA_CHECK_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Roteiro de captura: `nav:Down`, `pad:Start`, `wait:N`, `shot:nome`, `raw:nome`, `native:nome`,
 /// `launch:caminho`, `run:N`, `fps`.
@@ -130,7 +136,7 @@ impl App {
     pub fn new(mode: Mode) -> App {
         let mut config = Config::load();
         crate::i18n::set_language(config.language);
-        config.read_only = matches!(mode, Mode::Shot(..) | Mode::Bench(..));
+        config.read_only = matches!(mode, Mode::Shot(..) | Mode::Bench(..) | Mode::PixelAaCheck(..));
         if !config.read_only {
             crate::paths::create_roms_folders();
         }
@@ -195,7 +201,7 @@ impl App {
     }
 
     fn is_bench(&self) -> bool {
-        matches!(self.mode, Mode::Bench(..) | Mode::Shot(..))
+        matches!(self.mode, Mode::Bench(..) | Mode::Shot(..) | Mode::PixelAaCheck(..))
     }
 
     fn create_window(&mut self, el: &ActiveEventLoop) -> Result<()> {
@@ -959,6 +965,17 @@ impl ApplicationHandler for App {
             }
             Mode::Launcher => {
                 self.ui = Some(ui::Ui::new(&self.config, false));
+            }
+            Mode::PixelAaCheck(refs, out) => {
+                if let Some(g) = &self.gl {
+                    match crate::pixel_aa::check::run(&g.gl, &refs, &out) {
+                        Ok(ok) => PIXEL_AA_CHECK_OK.store(ok, std::sync::atomic::Ordering::SeqCst),
+                        Err(e) => eprintln!("ERRO: {e}"),
+                    }
+                }
+                self.bench_done = true;
+                el.exit();
+                return;
             }
             Mode::Shot(dir, script) => {
                 let _ = std::fs::create_dir_all(&dir);
