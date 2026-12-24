@@ -64,26 +64,41 @@ impl Library {
                     }
                 }
                 let queue = std::sync::Arc::new(parking_lot::Mutex::new(plan.into_iter().collect::<std::collections::VecDeque<_>>()));
-                let results = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
                 let workers: Vec<_> = (0..6)
                     .map(|_| {
                         let q = queue.clone();
-                        let res = results.clone();
                         let tx = tx.clone();
-                        std::thread::spawn(move || loop {
-                            let Some((sys, dirs)) = q.lock().pop_front() else { break };
-                            let games = scan_system(sys, &dirs);
-                            let _ = tx.send(Msg::System(sys, games.clone()));
-                            res.lock().push((sys, games));
+                        std::thread::spawn(move || {
+                            let mut scans = Vec::new();
+                            loop {
+                                let Some((sys, dirs)) = q.lock().pop_front() else { break };
+                                let (games, redirected) = scan_system(sys, &dirs);
+                                let _ = tx.send(Msg::System(sys, games.clone()));
+                                scans.push((sys, games, redirected));
+                            }
+                            scans
                         })
                     })
                     .collect();
-                for w in workers {
-                    let _ = w.join();
+                let mut results = Vec::new();
+                let mut redirected = HashMap::<System, Vec<Game>>::new();
+                for (sys, games, other) in workers.into_iter().filter_map(|worker| worker.join().ok()).flatten() {
+                    results.push((sys, games));
+                    for (destination, game) in other {
+                        redirected.entry(destination).or_default().push(game);
+                    }
+                }
+                for (sys, games) in &mut results {
+                    if let Some(other) = redirected.remove(sys) {
+                        let mut seen: HashSet<_> = games.iter().map(|game| game.path.clone()).collect();
+                        games.extend(other.into_iter().filter(|game| seen.insert(game.path.clone())));
+                        sort_games(games);
+                        let _ = tx.send(Msg::System(*sys, games.clone()));
+                    }
                 }
                 log::info!("biblioteca varrida em {:.0} ms", t0.elapsed().as_secs_f64() * 1000.0);
                 let _ = tx.send(Msg::Done);
-                save_cache(&results.lock());
+                save_cache(&results);
             })
             .ok();
     }
@@ -132,13 +147,15 @@ fn cache_path() -> PathBuf {
     crate::paths::cache_dir().join("biblioteca.bin")
 }
 
+const CACHE_MAGIC: &[u8; 8] = b"FLPLIB3\0";
+
 fn put(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(&(s.len() as u32).to_le_bytes());
     out.extend_from_slice(s.as_bytes());
 }
 
 fn save_cache(list: &[(System, Vec<Game>)]) {
-    let mut out = b"FLPLIB2\0".to_vec();
+    let mut out = CACHE_MAGIC.to_vec();
     out.extend_from_slice(&(list.len() as u32).to_le_bytes());
     for (s, games) in list {
         put(&mut out, s.info().id);
@@ -165,7 +182,7 @@ fn save_cache(list: &[(System, Vec<Game>)]) {
 
 fn load_cache() -> Option<Vec<(System, Vec<Game>)>> {
     let d = std::fs::read(cache_path()).ok()?;
-    if d.len() < 12 || &d[..8] != b"FLPLIB2\0" {
+    if d.len() < 12 || &d[..8] != CACHE_MAGIC {
         return None;
     }
     let mut p = 8usize;
@@ -246,9 +263,10 @@ const SKIP_DIRS: &[&str] = &[
     "saves", "save", "system", "bios", "cheats", "config", "screenshots", "titles", "wheel", "thumbnails",
 ];
 
-fn scan_system(sys: System, dirs: &[PathBuf]) -> Vec<Game> {
+fn scan_system(sys: System, dirs: &[PathBuf]) -> (Vec<Game>, Vec<(System, Game)>) {
     let info = sys.info();
     let mut games: Vec<Game> = Vec::new();
+    let mut redirected = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
     for d in dirs {
         let meta = read_gamelist(d);
@@ -337,13 +355,27 @@ fn scan_system(sys: System, dirs: &[PathBuf]) -> Vec<Game> {
         }
     }
     let media_root = crate::paths::data_dir().join("catalogo");
-    if media_root.join(info.id).is_dir() {
-        for game in &mut games {
+    let has_catalog = media_root.join(info.id).is_dir();
+    games.retain_mut(|game| {
+        // CHD é um contêiner usado por vários consoles. Use a mesma detecção da abertura.
+        if game.path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("chd")) {
+            if let Ok(disc) = crate::detect::detect(&game.path) {
+                if disc.system != sys {
+                    if media_root.join(disc.system.info().id).is_dir() {
+                        apply_catalog(game, disc.system, &media_root);
+                    }
+                    redirected.push((disc.system, std::mem::take(game)));
+                    return false;
+                }
+            }
+        }
+        if has_catalog {
             apply_catalog(game, sys, &media_root);
         }
-    }
+        true
+    });
     sort_games(&mut games);
-    games
+    (games, redirected)
 }
 
 fn apply_catalog(game: &mut Game, system: System, media_root: &Path) {

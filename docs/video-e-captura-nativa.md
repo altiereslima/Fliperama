@@ -34,7 +34,7 @@ As comparações usaram uma RTX 2060 SUPER com OpenGL 3.3 e driver 617.14. O tes
 
 Em **Capturar tela** no menu de pausa, use esquerda e direita para alternar entre **Original** e **Tela**. O menu mostra as dimensões em pixels. Confirme com **A** ou **Enter**. **Print Screen** e **F8** usam a mesma preferência, salva em `capture_resolution` na configuração. O jogo permanece pausado ao capturar pelo menu.
 
-**Original** salva o quadro do núcleo em `%APPDATA%\Fliperama\capturas-nativas`. **Tela** lê o destino de apresentação após o filtro e o enquadramento e salva em `%APPDATA%\Fliperama\capturas-tela`. As duas leituras ocorrem antes do desenho do menu e dos avisos. No JSON, `frame.width` e `frame.height` identificam os pixels entregues pelo núcleo. `image.width`, `image.height` e `image.resolution` descrevem o PNG salvo.
+**Original** salva o quadro do núcleo. **Tela** lê o destino de apresentação após o filtro e o enquadramento. Ambas salvam em `Screenshots/<sistema>` ao lado do executável e leem os pixels antes do desenho do menu e dos avisos. No JSON, `frame.width` e `frame.height` identificam os pixels entregues pelo núcleo. `image.width`, `image.height` e `image.resolution` descrevem o PNG salvo.
 
 Para automatizar capturas originais em segundo plano, use `native:` no roteiro de `--shot`.
 

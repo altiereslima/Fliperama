@@ -156,14 +156,12 @@ impl App {
     }
 
     fn save_screenshot(session: &Session, resolution: Resolution) -> String {
-        let root = paths::data_dir().join(match resolution {
-            Resolution::Native => "capturas-nativas",
-            Resolution::Screen => "capturas-tela",
-        });
-        match capture::save(session, &root, &session.det.title(), resolution) {
+        let root = paths::exe_dir().join("Screenshots");
+        let [width, height] = resolution.size(&session.rt.video);
+        let label = format!("{width}x{height} - {}", session.det.title());
+        match capture::save(session, &root, &label, resolution) {
             Ok(path) => {
                 log::info!("captura de tela salva em {}", path.display());
-                let [width, height] = resolution.size(&session.rt.video);
                 crate::i18n::text("Captura salva · {} × {}", &[&width, &height])
             }
             Err(error) => {

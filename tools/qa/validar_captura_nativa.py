@@ -101,14 +101,16 @@ def validate_gl(run):
     assert np.array_equal(expected, pixels) and np.array_equal(expected, after)
     with Image.open(run / "capturas/compatibilidade.png") as legacy:
         assert np.array_equal(expected, np.array(legacy))
-    (saved,) = (run / "roaming/Fliperama/capturas-nativas/nes").glob("*/quadro.png")
+    screenshots = run.parent / "Screenshots/nes"
+    assert len(list(screenshots.glob("*/quadro.png"))) == 2
+    (saved,) = screenshots.glob("17x13 - */quadro.png")
     with Image.open(saved) as screenshot:
         assert np.array_equal(expected, np.array(screenshot))
     menu_meta = json.loads(saved.with_suffix(".json").read_text(encoding="utf-8"))
     paused, _ = load_capture(run, "pausa")
     assert menu_meta["frame"] == paused["frame"]
     assert menu_meta["image"]["resolution"] == "native"
-    (screen,) = (run / "roaming/Fliperama/capturas-tela/nes").glob("*/quadro.png")
+    (screen,) = screenshots.glob("1920x1080 - */quadro.png")
     screen_meta = json.loads(screen.with_suffix(".json").read_text(encoding="utf-8"))
     assert screen_meta["frame"] == paused["frame"]
     assert screen_meta["image"]["resolution"] == "screen"

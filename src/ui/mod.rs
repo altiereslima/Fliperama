@@ -1,6 +1,6 @@
 //! Interface "de sofá": tela cheia, navegação 100% pelo controle.
 //!
-//! Telas: Início (continuar jogando + sistemas + atalhos), Jogos de um sistema,
+//! Telas: Início (sistemas + continuar jogando + atalhos), Jogos de um sistema,
 //! Explorador de arquivos, Pastas de jogos, Configurações e o menu durante o jogo.
 
 use crate::i18n::{text as localized, tr};
@@ -98,11 +98,30 @@ pub enum Screen {
     XboxContent(xbox::State),
 }
 
+const SYSTEMS_ROW: usize = 0;
+const RECENTS_ROW: usize = 1;
+const SHORTCUTS_ROW: usize = 2;
+
+#[derive(Default)]
 struct HomeState {
     row: usize,
     col: [usize; 3],
-    scroll: [f32; 3],
-    vscroll: f32,
+}
+
+impl HomeState {
+    fn focus_systems(&mut self) {
+        self.row = SYSTEMS_ROW;
+        self.col[RECENTS_ROW] = 0;
+    }
+
+    fn step(&mut self, nav: Nav, lengths: &[usize; 3]) {
+        for _ in 0..lengths.len() {
+            self.row = nav.step_in_list(self.row, lengths.len());
+            if lengths[self.row] > 0 {
+                break;
+            }
+        }
+    }
 }
 
 pub struct Ui {
@@ -208,7 +227,7 @@ impl Ui {
             toasts: Vec::new(),
             pending_launch: None,
             confirm: None,
-            home: HomeState { row: if cfg.recents.is_empty() { 1 } else { 0 }, col: [0; 3], scroll: [0.0; 3], vscroll: 0.0 },
+            home: HomeState::default(),
             tint: (ACCENT2, ACCENT),
             t0: Instant::now(),
             scanned_once: false,
@@ -225,8 +244,7 @@ impl Ui {
         self.confirm = None;
         self.pending_launch = None;
         self.stack = vec![Screen::Home];
-        self.home.row = 1;
-        self.home.col = [0; 3];
+        self.home = HomeState::default();
     }
 
     pub fn overlay_open(&self) -> bool {
@@ -253,9 +271,7 @@ impl Ui {
 
     pub fn on_game_closed(&mut self) {
         self.overlay = None;
-        // foco no jogo recém-jogado (primeiro de "Continuar jogando")
-        self.home.row = 0;
-        self.home.col[0] = 0;
+        self.home.focus_systems();
         // volta para onde estava; se abriu direto por arquivo, cai no Início
         if self.stack.is_empty() {
             self.stack.push(Screen::Home);
@@ -533,44 +549,39 @@ impl Ui {
         let recents: Vec<crate::config::Recent> = cfg.recents.iter().filter(|r| r.path.exists()).take(12).cloned().collect();
         let systems = home_systems(&self.lib);
         let actions: [(&str, &str); 4] = [(IC_OPEN, tr("Abrir jogo")), (IC_LIBRARY, tr("Pastas de jogos")), (IC_SETTINGS, tr("Configurações")), (IC_POWER, tr("Sair"))];
-        let rows_len = [recents.len(), systems.len(), actions.len()];
+        let rows_len = [systems.len(), recents.len(), actions.len()];
         let h = &mut self.home;
         if rows_len[h.row] == 0 {
-            h.row = 1;
+            h.focus_systems();
         }
         for n in navs {
             match n {
-                Nav::Up | Nav::Down => {
-                    for _ in 0..rows_len.len() {
-                        h.row = n.step_in_list(h.row, rows_len.len());
-                        if rows_len[h.row] > 0 { break; }
-                    }
-                }
+                Nav::Up | Nav::Down => h.step(*n, &rows_len),
                 Nav::Left => h.col[h.row] = h.col[h.row].saturating_sub(1),
                 Nav::Right => h.col[h.row] = (h.col[h.row] + 1).min(rows_len[h.row].saturating_sub(1)),
                 Nav::PageLeft => h.col[h.row] = h.col[h.row].saturating_sub(5),
                 Nav::PageRight => h.col[h.row] = (h.col[h.row] + 5).min(rows_len[h.row].saturating_sub(1)),
                 Nav::ActionY => *push = Some(Screen::Browser(browser::BrowserState::open_game(cfg))),
                 Nav::Start => *push = Some(Screen::Settings(settings::SettingsState::new())),
-                Nav::Select if h.row == 1 => {
-                    if let Some(&system) = systems.get(h.col[1]) {
+                Nav::Select if h.row == SYSTEMS_ROW => {
+                    if let Some(&system) = systems.get(h.col[SYSTEMS_ROW]) {
                         *push = Some(Screen::Catalog(catalog::State::new(catalog::Scope::System(system))));
                     }
                 }
                 Nav::Back => self.confirm = Some(Confirm { text: tr("Sair do Fliperama?").into(), yes: ConfirmAction::Quit, sel: 1 }),
                 Nav::Accept => match h.row {
-                    0 => {
-                        if let Some(r) = recents.get(h.col[0]) {
+                    SYSTEMS_ROW => {
+                        if let Some(s) = systems.get(h.col[SYSTEMS_ROW]) {
+                            *push = Some(Screen::Games(GamesState { sys: *s, sel: 0, scroll: 0.0, art: 0 }));
+                        }
+                    }
+                    RECENTS_ROW => {
+                        if let Some(r) = recents.get(h.col[RECENTS_ROW]) {
                             let color = System::from_id(&r.system).map(|s| rgb(s.info().color)).unwrap_or(ACCENT);
                             self.pending_launch = Some((r.path.clone(), r.title.clone(), color, 0, System::from_id(&r.system)));
                         }
                     }
-                    1 => {
-                        if let Some(s) = systems.get(h.col[1]) {
-                            *push = Some(Screen::Games(GamesState { sys: *s, sel: 0, scroll: 0.0, art: 0 }));
-                        }
-                    }
-                    _ => match h.col[2] {
+                    _ => match h.col[SHORTCUTS_ROW] {
                         0 => *push = Some(Screen::Browser(browser::BrowserState::open_game(cfg))),
                         1 => *push = Some(Screen::Folders(settings::FoldersState::new())),
                         2 => *push = Some(Screen::Settings(settings::SettingsState::new())),
@@ -587,8 +598,8 @@ impl Ui {
         let (row, col) = (h.row, h.col);
         // cor de fundo segue o foco
         let (ta, tb) = match row {
-            0 => recents.get(col[0]).and_then(|r| System::from_id(&r.system)).map(|s| (rgb(s.info().color), rgb(s.info().color2))).unwrap_or((ACCENT2, ACCENT)),
-            1 => systems.get(col[1]).map(|s| (rgb(s.info().color), rgb(s.info().color2))).unwrap_or((ACCENT2, ACCENT)),
+            SYSTEMS_ROW => systems.get(col[SYSTEMS_ROW]).map(|s| (rgb(s.info().color), rgb(s.info().color2))).unwrap_or((ACCENT2, ACCENT)),
+            RECENTS_ROW => recents.get(col[RECENTS_ROW]).and_then(|r| System::from_id(&r.system)).map(|s| (rgb(s.info().color), rgb(s.info().color2))).unwrap_or((ACCENT2, ACCENT)),
             _ => (ACCENT2, ACCENT),
         };
         self.set_tint(ctx, ta, tb);
@@ -597,68 +608,23 @@ impl Ui {
         let width = m.screen.width() - m.px(160.0);
         let mut y = m.screen.top() + m.px(150.0);
         // rolagem vertical: mantém a linha em foco visível
-        let row_heights = [if recents.is_empty() { 0.0 } else { m.px(330.0) }, m.px(390.0), m.px(150.0)];
+        let row_heights = [m.px(390.0), if recents.is_empty() { 0.0 } else { m.px(296.0) }, m.px(118.0)];
         let focus_top: f32 = row_heights[..row].iter().sum();
         let avail = m.screen.height() - m.px(260.0);
         let target_v = (focus_top + row_heights[row] - avail).max(0.0);
         let vs = ctx.animate_value_with_time(egui::Id::new("home_v"), target_v, 0.22);
         y -= vs;
 
-        // --- Continuar jogando ---
-        if !recents.is_empty() {
-            p.text(pos2(left, y), Align2::LEFT_TOP, tr("Continuar jogando"), bold(m.px(30.0)), TEXT);
-            let cy = y + m.px(58.0);
-            let (cw, ch) = (m.px(400.0), m.px(225.0));
-            let gap = m.px(34.0);
-            let target = scroll_target(col[0], cw + gap, width, recents.len());
-            let sx = ctx.animate_value_with_time(egui::Id::new("home_s0"), target, 0.25);
-            let clip = Rect::from_min_max(pos2(m.screen.left(), cy - m.px(40.0)), pos2(m.screen.right(), cy + ch + m.px(70.0)));
-            let pc = p.with_clip_rect(clip);
-            for (i, r) in recents.iter().enumerate() {
-                let x = left + i as f32 * (cw + gap) - sx;
-                if x > m.screen.right() || x + cw < m.screen.left() {
-                    continue;
-                }
-                let foc = ctx.animate_bool_with_time(egui::Id::new(("rec", i)), row == 0 && col[0] == i, 0.15);
-                let rect = Rect::from_min_size(pos2(x, cy), vec2(cw, ch));
-                let sys = System::from_id(&r.system);
-                let base = sys.map(|s| rgb(s.info().color2)).unwrap_or(PANEL);
-                let rr = card(&pc, m, rect, base, foc);
-                let thumb = crate::paths::thumb_path(&r.system, &r.title);
-                let img = if thumb.exists() { Some(thumb) } else { self.lib.find(&r.path).and_then(|g| g.image.clone()) };
-                let tex = img.as_ref().and_then(|ip| self.images.get(ip));
-                if let Some(tex) = tex {
-                    image_rounded(&pc, &tex, rr, m.px(18.0), Color32::WHITE);
-                } else if let Some(s) = sys {
-                    // sem captura nem capa: degradê do sistema + console em pixel art
-                    let info = s.info();
-                    rounded_vgradient(&pc, rr, [m.px(18.0); 4], rgb(info.color), rgb(info.color2));
-                    if let Some(sp) = &self.sprites {
-                        let sz = sprites::snap(rr.height() * 0.5);
-                        let ir = Rect::from_center_size(pos2(rr.center().x, rr.top() + rr.height() * 0.40), vec2(sz, sz));
-                        sp.draw_shadowed(&pc, ir, sprites::system_icon(s), (sz / 16.0).round());
-                    }
-                }
-                // degradê para legibilidade
-                let shade = Rect::from_min_max(pos2(rr.left(), rr.bottom() - rr.height() * 0.55), rr.max);
-                rounded_vgradient(&pc, shade, [0.0, 0.0, m.px(18.0), m.px(18.0)], Color32::TRANSPARENT, Color32::from_black_alpha(215));
-                text_fit(&pc, pos2(rr.left() + m.px(20.0), rr.bottom() - m.px(52.0)), Align2::LEFT_CENTER, &r.title, bold(m.px(25.0)), Color32::WHITE, rr.width() - m.px(40.0));
-                let sub = format!("{} · {}", sys.map(|s| s.info().name).unwrap_or(""), ago(r.when));
-                pc.text(pos2(rr.left() + m.px(20.0), rr.bottom() - m.px(22.0)), Align2::LEFT_CENTER, sub, regular(m.px(18.0)), Color32::from_white_alpha(200));
-            }
-            y += row_heights[0];
-        }
-
         // --- Sistemas ---
-        p.text(pos2(left, y), Align2::LEFT_TOP, "Sistemas", bold(m.px(30.0)), TEXT);
+        p.text(pos2(left, y), Align2::LEFT_TOP, tr("Sistemas"), bold(m.px(30.0)), TEXT);
         if self.lib.scanning {
             p.text(pos2(left + m.px(150.0), y + m.px(8.0)), Align2::LEFT_TOP, tr("procurando jogos…"), regular(m.px(20.0)), MUTED);
         }
         let cy = y + m.px(58.0);
         let (cw, ch) = (m.px(250.0), m.px(290.0));
         let gap = m.px(30.0);
-        let target = scroll_target(col[1], cw + gap, width, systems.len());
-        let sx = ctx.animate_value_with_time(egui::Id::new("home_s1"), target, 0.25);
+        let target = scroll_target(col[SYSTEMS_ROW], cw + gap, width, systems.len());
+        let sx = ctx.animate_value_with_time(egui::Id::new("home_systems"), target, 0.25);
         let clip = Rect::from_min_max(pos2(m.screen.left(), cy - m.px(40.0)), pos2(m.screen.right(), cy + ch + m.px(60.0)));
         let pc = p.with_clip_rect(clip);
         for (i, s) in systems.iter().enumerate() {
@@ -667,7 +633,7 @@ impl Ui {
                 continue;
             }
             let info = s.info();
-            let foc = ctx.animate_bool_with_time(egui::Id::new(("sys", i)), row == 1 && col[1] == i, 0.15);
+            let foc = ctx.animate_bool_with_time(egui::Id::new(("sys", i)), row == SYSTEMS_ROW && col[SYSTEMS_ROW] == i, 0.15);
             let rect = Rect::from_min_size(pos2(x, cy), vec2(cw, ch));
             let rr = card(&pc, m, rect, rgb(info.color2), foc);
             // degradê na cor do console, com os MESMOS cantos arredondados do cartão
@@ -705,12 +671,57 @@ impl Ui {
             text_fit(&inner, pos2(rr.left() + m.px(20.0), rr.bottom() - m.px(58.0)), Align2::LEFT_CENTER, info.name, bold(m.px(28.0)), Color32::WHITE, rr.width() - m.px(36.0));
             inner.text(pos2(rr.left() + m.px(20.0), rr.bottom() - m.px(26.0)), Align2::LEFT_CENTER, format!("{} · {}", info.maker, info.year), regular(m.px(18.0)), Color32::from_white_alpha(190));
         }
-        y += row_heights[1];
+        y += row_heights[SYSTEMS_ROW];
+
+        // --- Continuar jogando ---
+        if !recents.is_empty() {
+            p.text(pos2(left, y), Align2::LEFT_TOP, tr("Continuar jogando"), bold(m.px(30.0)), TEXT);
+            let cy = y + m.px(58.0);
+            let (cw, ch) = (m.px(328.0), m.px(184.5));
+            let gap = m.px(30.0);
+            let target = scroll_target(col[RECENTS_ROW], cw + gap, width + gap, recents.len());
+            let sx = ctx.animate_value_with_time(egui::Id::new("home_recents"), target, 0.25);
+            let clip = Rect::from_min_max(pos2(m.screen.left(), cy - m.px(40.0)), pos2(m.screen.right(), cy + ch + m.px(70.0)));
+            let pc = p.with_clip_rect(clip);
+            for (i, r) in recents.iter().enumerate() {
+                let x = left + i as f32 * (cw + gap) - sx;
+                if x > m.screen.right() || x + cw < m.screen.left() {
+                    continue;
+                }
+                let foc = ctx.animate_bool_with_time(egui::Id::new(("rec", i)), row == RECENTS_ROW && col[RECENTS_ROW] == i, 0.15);
+                let rect = Rect::from_min_size(pos2(x, cy), vec2(cw, ch));
+                let sys = System::from_id(&r.system);
+                let base = sys.map(|s| rgb(s.info().color2)).unwrap_or(PANEL);
+                let rr = card(&pc, m, rect, base, foc);
+                let thumb = crate::paths::thumb_path(&r.system, &r.title);
+                let img = if thumb.exists() { Some(thumb) } else { self.lib.find(&r.path).and_then(|g| g.image.clone()) };
+                let tex = img.as_ref().and_then(|ip| self.images.get(ip));
+                if let Some(tex) = tex {
+                    image_rounded(&pc, &tex, rr, m.px(18.0), Color32::WHITE);
+                } else if let Some(s) = sys {
+                    // sem captura nem capa: degradê do sistema + console em pixel art
+                    let info = s.info();
+                    rounded_vgradient(&pc, rr, [m.px(18.0); 4], rgb(info.color), rgb(info.color2));
+                    if let Some(sp) = &self.sprites {
+                        let sz = sprites::snap(rr.height() * 0.5);
+                        let ir = Rect::from_center_size(pos2(rr.center().x, rr.top() + rr.height() * 0.40), vec2(sz, sz));
+                        sp.draw_shadowed(&pc, ir, sprites::system_icon(s), (sz / 16.0).round());
+                    }
+                }
+                // degradê para legibilidade
+                let shade = Rect::from_min_max(pos2(rr.left(), rr.bottom() - rr.height() * 0.55), rr.max);
+                rounded_vgradient(&pc, shade, [0.0, 0.0, m.px(18.0), m.px(18.0)], Color32::TRANSPARENT, Color32::from_black_alpha(215));
+                text_fit(&pc, pos2(rr.left() + m.px(20.0), rr.bottom() - m.px(52.0)), Align2::LEFT_CENTER, &r.title, bold(m.px(23.0)), Color32::WHITE, rr.width() - m.px(40.0));
+                let sub = format!("{} · {}", sys.map(|s| s.info().name).unwrap_or(""), ago(r.when));
+                pc.text(pos2(rr.left() + m.px(20.0), rr.bottom() - m.px(22.0)), Align2::LEFT_CENTER, sub, regular(m.px(18.0)), Color32::from_white_alpha(200));
+            }
+            y += row_heights[RECENTS_ROW];
+        }
 
         // --- Atalhos ---
         let mut x = left;
         for (i, (ic, label)) in actions.iter().enumerate() {
-            let foc = ctx.animate_bool_with_time(egui::Id::new(("act", i)), row == 2 && col[2] == i, 0.15);
+            let foc = ctx.animate_bool_with_time(egui::Id::new(("act", i)), row == SHORTCUTS_ROW && col[SHORTCUTS_ROW] == i, 0.15);
             let g = p.layout_no_wrap(label.to_string(), bold(m.px(24.0)), TEXT);
             let w = g.size().x + m.px(100.0);
             let rect = Rect::from_min_size(pos2(x, y + m.px(10.0)), vec2(w, m.px(76.0)));
@@ -721,7 +732,7 @@ impl Ui {
         }
 
         let mut actions = vec![("A", tr("Abrir")), ("Y", tr("Abrir jogo")), ("START", tr("Configurações")), ("B", tr("Sair"))];
-        if row == 1 { actions.insert(1, ("SELECT", tr("Capas do sistema"))); }
+        if row == SYSTEMS_ROW { actions.insert(1, ("SELECT", tr("Capas do sistema"))); }
         hints(p, m, &actions);
         let _ = out;
     }
@@ -1030,5 +1041,36 @@ fn draw_confirm(p: &egui::Painter, m: &Metrics, c: &Confirm) {
         let foc = if c.sel == i { 1.0 } else { 0.0 };
         let rr = card(p, m, br, if c.sel == i { Color32::from_rgb(50, 54, 74) } else { Color32::from_rgb(30, 32, 46) }, foc);
         p.text(rr.center(), Align2::CENTER_CENTER, *label, bold(m.px(26.0)), TEXT);
+    }
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::*;
+
+    #[test]
+    fn systems_are_first_at_startup_and_after_playing() {
+        let mut home = HomeState::default();
+        assert_eq!(home.row, SYSTEMS_ROW);
+        home.col[SYSTEMS_ROW] = 4;
+        home.step(Nav::Down, &[6, 3, 4]);
+        assert_eq!(home.row, RECENTS_ROW);
+        home.col[RECENTS_ROW] = 2;
+        home.focus_systems();
+        assert_eq!(home.row, SYSTEMS_ROW);
+        assert_eq!(home.col[SYSTEMS_ROW], 4);
+        assert_eq!(home.col[RECENTS_ROW], 0);
+    }
+
+    #[test]
+    fn home_wraps_and_skips_empty_history() {
+        let mut home = HomeState::default();
+        let lengths = [6, 0, 4];
+        for nav in [Nav::Up, Nav::Down] {
+            home.step(nav, &lengths);
+            assert_eq!(home.row, SHORTCUTS_ROW);
+            home.step(nav, &lengths);
+            assert_eq!(home.row, SYSTEMS_ROW);
+        }
     }
 }
