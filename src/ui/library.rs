@@ -406,7 +406,7 @@ fn alphabetical_title(title: &str) -> &str {
     }
 }
 
-fn title_group(title: &str) -> Option<char> {
+pub(super) fn title_group(title: &str) -> Option<char> {
     alphabetical_title(title).chars().next()
         .filter(|initial| initial.is_alphabetic())
         .and_then(|initial| initial.to_lowercase().next())

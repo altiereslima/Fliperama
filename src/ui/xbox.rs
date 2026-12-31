@@ -18,8 +18,7 @@ pub struct State {
     selected: usize,
     pending: Option<(bool, Receiver<anyhow::Result<Game>>)>,
     browser: Option<(XboxFile, BrowserState)>,
-    keyboard: Option<Keyboard>,
-    profile: String,
+    profiles: Option<super::edge::Menu>,
     patches: Vec<PatchFile>,
     status: String,
 }
@@ -34,8 +33,7 @@ impl State {
             selected: 0,
             pending: None,
             browser: None,
-            keyboard: None,
-            profile: xbox_content::profile(),
+            profiles: None,
             patches: Vec::new(),
             status: String::new(),
         }
@@ -68,7 +66,7 @@ impl State {
                     match result {
                         Ok(game) => {
                             self.game = Some(game);
-                            self.patches = PatchFile::list_for(game.title);
+                            self.patches = PatchFile::list_for(game.title, &self.game_path);
                             self.status = if update {
                                 tr("Atualização instalada. Reinicie o jogo para usar.").into()
                             } else {
@@ -95,7 +93,8 @@ impl State {
                             if let Some(game) = self.game {
                                 match PatchFile::import(&path, game.title) {
                                     Ok(()) => {
-                                        self.patches = PatchFile::list_for(game.title);
+                                        self.patches =
+                                            PatchFile::list_for(game.title, &self.game_path);
                                         self.status =
                                             tr("Patch importado. Confira as opções abaixo.").into();
                                     }
@@ -111,18 +110,9 @@ impl State {
             }
             return true;
         }
-        if let Some(keyboard) = &mut self.keyboard {
-            if let Some(result) = keyboard.frame(p, m, navs) {
-                self.keyboard = None;
-                if let Some(name) = result {
-                    self.status = match xbox_content::save_profile(&name) {
-                        Ok(()) => {
-                            self.profile = name;
-                            tr("Perfil salvo. Reinicie o jogo para entrar com esse nome.").into()
-                        }
-                        Err(error) => error.to_string(),
-                    };
-                }
+        if let Some(profiles) = &mut self.profiles {
+            if !profiles.frame(p, m, navs) {
+                self.profiles = None;
             }
             return true;
         }
@@ -147,7 +137,7 @@ impl State {
                 Nav::Back | Nav::Menu => return false,
                 Nav::Up | Nav::Down => self.selected = nav.step_in_list(self.selected, size),
                 Nav::Accept if self.selected == 2 => {
-                    self.keyboard = Some(Keyboard::new(self.profile.clone()))
+                    self.profiles = Some(super::edge::Menu::new(true))
                 }
                 Nav::Accept
                     if self.selected < 2 && self.game.is_some() && self.pending.is_none() =>
@@ -188,12 +178,14 @@ impl State {
         let top = m.screen.top() + m.px(110.0);
         let width = m.screen.width() - m.px(160.0);
         let list_width = width * 0.56;
-        p.text(
+        text_fit(
+            p,
             pos2(left, top),
             Align2::LEFT_TOP,
             tr("Patches e atualizações"),
             bold(m.px(48.0)),
             TEXT,
+            width,
         );
         text_fit(
             p,
@@ -235,12 +227,8 @@ impl State {
                     p,
                     m,
                     row,
-                    tr("Perfil local do Xbox 360"),
-                    Some(if self.profile.is_empty() {
-                        tr("Automático")
-                    } else {
-                        &self.profile
-                    }),
+                    tr("Gerenciar perfis"),
+                    None,
                     focus,
                     Some(IC_INFO),
                 ),
@@ -312,64 +300,146 @@ impl State {
     }
 }
 
-struct Keyboard {
+fn keyboard_vertical(index: usize, nav: Nav, chars: usize, cols: usize) -> usize {
+    let rows = chars.div_ceil(cols);
+    let dimensions = |row: usize| {
+        if row == rows {
+            (chars, 3)
+        } else {
+            (row * cols, (chars - row * cols).min(cols))
+        }
+    };
+    let row = if index >= chars { rows } else { index / cols };
+    let (start, width) = dimensions(row);
+    let (next, next_width) = dimensions(nav.step_in_list(row, rows + 1));
+    next + ((index - start) * 2 + 1) * next_width / (2 * width)
+}
+
+#[test]
+fn keyboard_actions_are_a_separate_wide_row() {
+    for (chars, cols) in [(36, 9), (67, 12)] {
+        for key in 0..chars + 3 {
+            for nav in [Nav::Up, Nav::Down] {
+                assert!(keyboard_vertical(key, nav, chars, cols) < chars + 3);
+            }
+        }
+        assert_eq!(keyboard_vertical(0, Nav::Up, chars, cols), chars);
+        assert_eq!(keyboard_vertical(cols - 1, Nav::Up, chars, cols), chars + 2);
+    }
+}
+
+pub(super) struct Keyboard {
+    title: String,
+    profile: bool,
     name: String,
     selected: usize,
     uppercase: bool,
 }
 
 impl Keyboard {
-    const CHARS: &'static [u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
-    const COLS: usize = 7;
-    const KEYS: usize = Self::CHARS.len() + 3;
-
-    fn new(name: String) -> Self {
+    pub(super) fn new(title: String, name: String, profile: bool) -> Self {
         Self {
+            title,
             name,
+            profile,
             selected: 0,
-            uppercase: true,
+            uppercase: profile,
         }
     }
 
     fn valid(&self) -> bool {
-        xbox_content::valid_profile(&self.name)
+        !self.profile || xbox_content::valid_profile(&self.name)
     }
 
-    fn frame(&mut self, p: &egui::Painter, m: &Metrics, navs: &[Nav]) -> Option<Option<String>> {
-        let rows = Self::KEYS.div_ceil(Self::COLS);
+    pub(super) fn frame(
+        &mut self,
+        p: &egui::Painter,
+        m: &Metrics,
+        navs: &[Nav],
+    ) -> Option<Option<String>> {
+        let chars: &[u8] = if self.profile {
+            b"abcdefghijklmnopqrstuvwxyz0123456789"
+        } else {
+            b"abcdefghijklmnopqrstuvwxyz0123456789_-./:\\,=+[]{}()!@#$%&*?'\";|~<>^"
+        };
+        let limit = if self.profile { 15 } else { 4096 };
+        let keys = chars.len() + 3;
+        let cols = if self.profile { 9 } else { 12 };
+        let char_rows = chars.len().div_ceil(cols);
+        let typed = p.ctx().input(|input| {
+            let mut handled = false;
+            for ev in &input.events {
+                match ev {
+                    egui::Event::Text(text) | egui::Event::Paste(text) => {
+                        for ch in text.chars().filter(|c| !c.is_control()) {
+                            if self.name.len() + ch.len_utf8() <= limit
+                                && (!self.profile || ch.is_ascii_alphanumeric() || ch == ' ')
+                            {
+                                self.name.push(ch);
+                            }
+                        }
+                        handled = true;
+                    }
+                    egui::Event::Key {
+                        key: egui::Key::Backspace,
+                        pressed: true,
+                        ..
+                    } => {
+                        self.name.pop();
+                        handled = true;
+                    }
+                    _ => {}
+                }
+            }
+            handled
+        });
+        let navs = if typed { &[][..] } else { navs };
         for &nav in navs {
             match nav {
                 Nav::Back | Nav::Menu => return Some(None),
                 Nav::Left | Nav::Right => {
                     self.selected = (self.selected as isize + if nav == Nav::Left { -1 } else { 1 })
-                        .rem_euclid(Self::KEYS as isize)
-                        as usize
+                        .rem_euclid(keys as isize) as usize
                 }
                 Nav::Up | Nav::Down => {
-                    let row = nav.step_in_list(self.selected / Self::COLS, rows);
-                    self.selected =
-                        (row * Self::COLS + self.selected % Self::COLS).min(Self::KEYS - 1);
+                    self.selected = keyboard_vertical(self.selected, nav, chars.len(), cols);
                 }
+                Nav::PageLeft => self.name.clear(),
                 Nav::ActionX => {
                     self.name.pop();
                 }
                 Nav::ActionY => self.uppercase = !self.uppercase,
-                Nav::Start if self.valid() => return Some(Some(self.name.trim_end().into())),
-                Nav::Accept => match self.selected.saturating_sub(Self::CHARS.len()) {
-                    2 if self.valid() => return Some(Some(self.name.trim_end().into())),
+                Nav::Start if self.valid() => {
+                    return Some(Some(if self.profile {
+                        self.name.trim_end().into()
+                    } else {
+                        self.name.clone()
+                    }))
+                }
+                Nav::Accept => match self.selected.saturating_sub(chars.len()) {
+                    2 if self.valid() => {
+                        return Some(Some(if self.profile {
+                            self.name.trim_end().into()
+                        } else {
+                            self.name.clone()
+                        }))
+                    }
                     1 => {
                         self.name.pop();
                     }
-                    _ if self.name.len() < 15 => {
-                        if let Some(&byte) = Self::CHARS.get(self.selected) {
-                            if !self.name.is_empty() || byte.is_ascii_alphabetic() {
+                    _ if self.name.len() < limit => {
+                        if let Some(&byte) = chars.get(self.selected) {
+                            if !self.profile || !self.name.is_empty() || byte.is_ascii_alphabetic()
+                            {
                                 self.name.push(if self.uppercase {
                                     byte.to_ascii_uppercase().into()
                                 } else {
                                     byte.into()
                                 });
                             }
-                        } else if !self.name.is_empty() && !self.name.ends_with(' ') {
+                        } else if !self.profile
+                            || (!self.name.is_empty() && !self.name.ends_with(' '))
+                        {
                             self.name.push(' ');
                         }
                     }
@@ -384,17 +454,23 @@ impl Keyboard {
         glass(p, m, panel);
         let left = panel.left() + m.px(46.0);
         let top = panel.top() + m.px(32.0);
-        p.text(
+        text_fit(
+            p,
             pos2(left, top),
             Align2::LEFT_TOP,
-            tr("Perfil local do Xbox 360"),
+            &self.title,
             bold(m.px(36.0)),
             TEXT,
+            panel.width() - m.px(92.),
         );
         p.text(
             pos2(left, top + m.px(58.0)),
             Align2::LEFT_TOP,
-            tr("Nome do perfil"),
+            tr(if self.profile {
+                "Nome do perfil"
+            } else {
+                "Valor"
+            }),
             regular(m.px(21.0)),
             MUTED,
         );
@@ -406,28 +482,42 @@ impl Keyboard {
         p.text(
             field.left_center() + vec2(m.px(20.0), 0.0),
             Align2::LEFT_CENTER,
-            &self.name,
+            self.name
+                .chars()
+                .rev()
+                .take(46)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<String>(),
             bold(m.px(29.0)),
             TEXT,
         );
         p.text(
             field.right_center() - vec2(m.px(20.0), 0.0),
             Align2::RIGHT_CENTER,
-            format!("{}/15", self.name.len()),
+            format!("{}/{}", self.name.len(), limit),
             regular(m.px(18.0)),
             MUTED,
         );
-        let step = (field.width() + m.px(9.0)) / Self::COLS as f32;
-        for i in 0..Self::KEYS {
+        let pitch = if self.profile { 76.0 } else { 56.0 };
+        for i in 0..keys {
+            let (row, col, width) = if i >= chars.len() {
+                (char_rows, i - chars.len(), 3)
+            } else {
+                let row = i / cols;
+                (row, i % cols, (chars.len() - row * cols).min(cols))
+            };
+            let step = (field.width() + m.px(10.0)) / width as f32;
             let key = Rect::from_min_size(
                 pos2(
-                    left + (i % Self::COLS) as f32 * step,
-                    top + m.px(173.0 + 62.0 * (i / Self::COLS) as f32),
+                    left + col as f32 * step,
+                    top + m.px(173.0 + pitch * row as f32),
                 ),
-                vec2(step - m.px(9.0), m.px(52.0)),
+                vec2(step - m.px(10.0), m.px(pitch - 9.0)),
             );
-            let label = Self::CHARS.get(i).map_or_else(
-                || [tr("Espaço"), tr("Apagar"), tr("Salvar")][i - Self::CHARS.len()].into(),
+            let label = chars.get(i).map_or_else(
+                || [tr("Espaço"), tr("Apagar"), tr("Salvar")][i - chars.len()].into(),
                 |&byte| {
                     char::from(if self.uppercase {
                         byte.to_ascii_uppercase()
@@ -459,9 +549,13 @@ impl Keyboard {
             );
         }
         p.text(
-            pos2(left, panel.bottom() - m.px(125.0)),
+            pos2(left, panel.bottom() - m.px(98.0)),
             Align2::LEFT_TOP,
-            tr("Use até 15 caracteres e comece com uma letra."),
+            tr(if self.profile {
+                "Use até 15 caracteres e comece com uma letra."
+            } else {
+                "Digite com o controle ou teclado. START ou Tab salva. Esc cancela."
+            }),
             regular(m.px(21.0)),
             MUTED,
         );
@@ -472,6 +566,7 @@ impl Keyboard {
                 ("A", tr("Digitar")),
                 ("X", tr("Apagar")),
                 ("Y", "Aa"),
+                ("LB", tr("Limpar")),
                 ("START", tr("Salvar")),
                 ("B", tr("Voltar")),
             ],

@@ -7,6 +7,7 @@ use crate::i18n::{text as localized, tr};
 pub mod browser;
 mod catalog;
 pub mod library;
+mod letters;
 pub mod overlay;
 pub mod pad;
 pub mod settings;
@@ -14,6 +15,7 @@ pub mod theme;
 pub mod sprites;
 pub mod widgets;
 mod xbox;
+mod edge;
 
 use crate::app::Session;
 use crate::config::Config;
@@ -86,6 +88,7 @@ pub struct GamesState {
     pub sel: usize,
     pub scroll: f32,
     art: usize,
+    letters: Option<letters::Picker>,
 }
 
 pub enum Screen {
@@ -145,6 +148,19 @@ pub struct Ui {
 }
 
 /// Sistemas exibidos no Início: os principais sempre, os demais se tiverem jogos.
+fn system_step(nav: Nav, index: usize, len: usize) -> usize {
+    let direction = if nav == Nav::Left { Nav::Up } else { Nav::Down };
+    direction.step_in_list(index, len)
+}
+
+#[test]
+fn systems_wrap_in_both_directions() {
+    assert_eq!(system_step(Nav::Left, 0, 17), 16);
+    assert_eq!(system_step(Nav::Right, 16, 17), 0);
+    assert_eq!(system_step(Nav::Left, 0, 1), 0);
+    assert_eq!(system_step(Nav::Right, 0, 0), 0);
+}
+
 fn home_systems(lib: &Library) -> Vec<System> {
     SYSTEMS.iter().filter(|s| s.primary || lib.count(s.sys) > 0).map(|s| s.sys).collect()
 }
@@ -384,6 +400,24 @@ impl Ui {
                     self.badge = None;
                 }
             }
+            if self.overlay.is_none() && cfg.show_shader_notice && s.rt.shader_busy() {
+                let notice = tr("Aguarde, carregando.");
+                let font = bold(m.px(24.0));
+                let size = fg.layout_no_wrap(notice.into(), font.clone(), TEXT).size();
+                let rect = Rect::from_min_size(
+                    pos2(screen.left() + m.px(40.0), screen.bottom() - m.px(98.0)),
+                    size + vec2(m.px(88.0), m.px(32.0)),
+                );
+                glass(&fg, &m, rect);
+                let center = rect.left_center() + vec2(m.px(31.0), 0.0);
+                let phase = self.t0.elapsed().as_secs_f32() * 4.5;
+                for i in 0..10 {
+                    let a = phase + i as f32 * std::f32::consts::TAU / 10.0;
+                    fg.circle_filled(center + vec2(a.cos(), a.sin()) * m.px(10.0), m.px(2.8), with_alpha(ACCENT, 0.1 + i as f32 * 0.1));
+                }
+                fg.text(center + vec2(m.px(26.0), 0.0), Align2::LEFT_CENTER, notice, font, TEXT);
+                ctx.request_repaint();
+            }
             let status = if cfg.show_fps {
                 let fps = s.fps_counter.2;
                 Some(if s.rt.fast_forward { format!("2× · {fps:.0} fps") } else { format!("{fps:.0} fps") })
@@ -551,12 +585,19 @@ impl Ui {
         let actions: [(&str, &str); 4] = [(IC_OPEN, tr("Abrir jogo")), (IC_LIBRARY, tr("Pastas de jogos")), (IC_SETTINGS, tr("Configurações")), (IC_POWER, tr("Sair"))];
         let rows_len = [systems.len(), recents.len(), actions.len()];
         let h = &mut self.home;
+        let mut wrapped = false;
         if rows_len[h.row] == 0 {
             h.focus_systems();
         }
         for n in navs {
             match n {
                 Nav::Up | Nav::Down => h.step(*n, &rows_len),
+                Nav::Left | Nav::Right if h.row == SYSTEMS_ROW => {
+                    let col = &mut h.col[SYSTEMS_ROW];
+                    let next = system_step(*n, *col, systems.len());
+                    wrapped |= col.abs_diff(next) > 1;
+                    *col = next;
+                }
                 Nav::Left => h.col[h.row] = h.col[h.row].saturating_sub(1),
                 Nav::Right => h.col[h.row] = (h.col[h.row] + 1).min(rows_len[h.row].saturating_sub(1)),
                 Nav::PageLeft => h.col[h.row] = h.col[h.row].saturating_sub(5),
@@ -572,7 +613,7 @@ impl Ui {
                 Nav::Accept => match h.row {
                     SYSTEMS_ROW => {
                         if let Some(s) = systems.get(h.col[SYSTEMS_ROW]) {
-                            *push = Some(Screen::Games(GamesState { sys: *s, sel: 0, scroll: 0.0, art: 0 }));
+                            *push = Some(Screen::Games(GamesState { sys: *s, sel: 0, scroll: 0.0, art: 0, letters: None }));
                         }
                     }
                     RECENTS_ROW => {
@@ -624,7 +665,7 @@ impl Ui {
         let (cw, ch) = (m.px(250.0), m.px(290.0));
         let gap = m.px(30.0);
         let target = scroll_target(col[SYSTEMS_ROW], cw + gap, width, systems.len());
-        let sx = ctx.animate_value_with_time(egui::Id::new("home_systems"), target, 0.25);
+        let sx = ctx.animate_value_with_time(egui::Id::new("home_systems"), target, if wrapped { 0.0 } else { 0.25 });
         let clip = Rect::from_min_max(pos2(m.screen.left(), cy - m.px(40.0)), pos2(m.screen.right(), cy + ch + m.px(60.0)));
         let pc = p.with_clip_rect(clip);
         for (i, s) in systems.iter().enumerate() {
@@ -748,10 +789,24 @@ impl Ui {
         let n = games.len();
         // a biblioteca pode ter encolhido desde o último quadro (nova busca)
         g.sel = g.sel.min(n.saturating_sub(1));
+        if n == 0 { g.letters = None; }
         let previous_selection = g.sel;
         let mut keep = true;
         let mut wrapped = false;
         for nav in navs {
+            if let Some(picker) = &mut g.letters {
+                match picker.input(*nav, &games) {
+                    letters::Outcome::Stay => continue,
+                    letters::Outcome::Close => {}
+                    letters::Outcome::Artwork => g.art = g.art.wrapping_add(1),
+                    letters::Outcome::Jump(index) => {
+                        g.sel = index;
+                        wrapped = true;
+                    }
+                }
+                g.letters = None;
+                break;
+            }
             match nav {
                 Nav::Up | Nav::Down => {
                     let next = nav.step_in_list(g.sel, n);
@@ -763,7 +818,7 @@ impl Ui {
                 }
                 Nav::Left => g.sel = g.sel.saturating_sub(10),
                 Nav::Right => g.sel = (g.sel + 10).min(n.saturating_sub(1)),
-                Nav::Start => g.art = g.art.wrapping_add(1),
+                Nav::Start if n > 0 => g.letters = Some(letters::Picker::new(&games, g.sel)),
                 Nav::Select => {
                     if let Some(gm) = games.get(g.sel) {
                         *push = Some(Screen::Catalog(catalog::State::new(catalog::Scope::Game(g.sys, gm.path.clone()))));
@@ -903,8 +958,12 @@ impl Ui {
         }
         let mut actions = vec![("A", tr("Jogar")), ("X", tr("Favorito")), ("SELECT", tr("Capas e informações")), ("LB", tr("Letra anterior")), ("RB", tr("Próxima letra")), ("B", tr("Voltar"))];
         if g.sys == System::Xbox360 { actions.insert(3, ("Y", tr("Patches e atualizações"))); }
-        if gallery.len() > 1 { actions.insert(3, ("START", tr("Trocar imagem"))); }
-        hints(p, m, &actions);
+        actions.insert(2, ("START", tr("Ir para letra")));
+        if let Some(picker) = &g.letters {
+            picker.draw(p, m, &games, gallery.len() > 1);
+        } else {
+            hints(p, m, &actions);
+        }
         keep
     }
 

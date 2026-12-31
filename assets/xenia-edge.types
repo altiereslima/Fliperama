@@ -1,0 +1,234 @@
+align_all_basic_blocks u32
+anisotropic_override i32
+apu_max_queued_frames u32
+audio_flag u32
+avpack i32
+break_condition_gpr i32
+break_condition_value u64
+break_on_instruction u64
+console_type i32
+cpu_trace_mask u32
+defaults_date u32
+draw_resolution_scale_threshold u32
+draw_resolution_scale_x i32
+draw_resolution_scale_y i32
+font_size u32
+framerate_limit u32
+guest_scheduler_quantum_us u32
+guest_scheduler_spin_quanta u32
+headset_volume u32
+internal_display_resolution u32
+internal_display_resolution_x u32
+internal_display_resolution_y u32
+kernel_build_version u32
+kernel_display_gamma_power float
+kernel_display_gamma_type u32
+left_stick_deadzone_percentage float
+license_mask i32
+log_level i32
+log_lr_condition_gpr i32
+log_lr_condition_value u64
+log_mask u32
+lr_players i32
+occlusion_query_fake_lower_threshold i32
+occlusion_query_fake_upper_threshold i32
+present_safe_area_x i32
+present_safe_area_y i32
+primitive_processor_cache_min_indices i32
+priority_class i32
+pvr u64
+right_stick_deadzone_percentage float
+scribble_heap_value i32
+shader_bisect_instruction i32
+shader_bisect_probe i32
+shader_bisect_register i32
+texture_cache_memory_limit_hard u32
+texture_cache_memory_limit_render_to_texture u32
+texture_cache_memory_limit_soft u32
+texture_cache_memory_limit_soft_lifetime u32
+time_scalar float
+trace_dump_benchmark u32
+trace_dump_capture_frame i32
+trace_dump_edram_frame i32
+trace_dump_from u32
+trace_dump_interval u32
+trace_dump_memory_base u32
+trace_dump_memory_frame i32
+trace_dump_memory_size u32
+trace_dump_stop_command i32
+trace_dump_to u32
+trace_dump_trace_frame i32
+user_country i32
+user_language i32
+video_standard i32
+volume u32
+vulkan_device i32
+vulkan_pipeline_creation_threads i32
+vulkan_validation i32
+apu	sdl	sdl
+apu	nop	nop
+edram_tile_count	standard	standard
+edram_tile_count	extended	extended
+gpu	vulkan	vulkan
+internal_display_resolution	0	640x480
+internal_display_resolution	1	640x576
+internal_display_resolution	2	720x480
+internal_display_resolution	3	720x576
+internal_display_resolution	4	800x600
+internal_display_resolution	5	848x480
+internal_display_resolution	6	1024x768
+internal_display_resolution	7	1152x864
+internal_display_resolution	8	1280x720
+internal_display_resolution	9	1280x768
+internal_display_resolution	10	1280x960
+internal_display_resolution	11	1280x1024
+internal_display_resolution	12	1360x768
+internal_display_resolution	13	1440x900
+internal_display_resolution	14	1680x1050
+internal_display_resolution	15	1920x540
+internal_display_resolution	16	1920x1080
+internal_display_resolution	17	Custom
+media_type	auto	auto
+media_type	hdd	hdd
+media_type	odd	odd
+occlusion_query	fake	fake
+occlusion_query	fast	fast
+occlusion_query	fast-alt	fast-alt
+occlusion_query	strict	strict
+spirv_version_override	auto	auto
+spirv_version_override	1.0	1.0
+spirv_version_override	1.3	1.3
+spirv_version_override	1.4	1.4
+spirv_version_override	1.5	1.5
+spirv_version_override	1.6	1.6
+user_country	1	UAE
+user_country	2	Albania
+user_country	3	Armenia
+user_country	4	Argentina
+user_country	5	Austria
+user_country	6	Australia
+user_country	7	Azerbaijan
+user_country	8	Belgium
+user_country	9	Bulgaria
+user_country	10	Bahrain
+user_country	11	Brunei
+user_country	12	Bolivia
+user_country	13	Brazil
+user_country	14	Belarus
+user_country	15	Belize
+user_country	16	Canada
+user_country	18	Switzerland
+user_country	19	Chile
+user_country	20	China
+user_country	21	Colombia
+user_country	22	Costa Rica
+user_country	23	Czech Republic
+user_country	24	Germany
+user_country	25	Denmark
+user_country	26	Dominican Republic
+user_country	27	Algeria
+user_country	28	Ecuador
+user_country	29	Estonia
+user_country	30	Egypt
+user_country	31	Spain
+user_country	32	Finland
+user_country	33	Faroe Islands
+user_country	34	France
+user_country	35	Great Britain
+user_country	36	Georgia
+user_country	37	Greece
+user_country	38	Guatemala
+user_country	39	Hong Kong
+user_country	40	Honduras
+user_country	41	Croatia
+user_country	42	Hungary
+user_country	43	Indonesia
+user_country	44	Ireland
+user_country	45	Israel
+user_country	46	India
+user_country	47	Iraq
+user_country	48	Iran
+user_country	49	Iceland
+user_country	50	Italy
+user_country	51	Jamaica
+user_country	52	Jordan
+user_country	53	Japan
+user_country	54	Kenya
+user_country	55	Kyrgyzstan
+user_country	56	Korea
+user_country	57	Kuwait
+user_country	58	Kazakhstan
+user_country	59	Lebanon
+user_country	60	Liechtenstein
+user_country	61	Lithuania
+user_country	62	Luxembourg
+user_country	63	Latvia
+user_country	64	Libya
+user_country	65	Morocco
+user_country	66	Monaco
+user_country	67	Macedonia
+user_country	68	Mongolia
+user_country	69	Macau
+user_country	70	Maldives
+user_country	71	Mexico
+user_country	72	Malaysia
+user_country	73	Nicaragua
+user_country	74	Netherlands
+user_country	75	Norway
+user_country	76	New Zealand
+user_country	77	Oman
+user_country	78	Panama
+user_country	79	Peru
+user_country	80	Philippines
+user_country	81	Pakistan
+user_country	82	Poland
+user_country	83	Puerto Rico
+user_country	84	Portugal
+user_country	85	Paraguay
+user_country	86	Qatar
+user_country	87	Romania
+user_country	88	Russia
+user_country	89	Saudi Arabia
+user_country	90	Sweden
+user_country	91	Singapore
+user_country	92	Slovenia
+user_country	93	Slovakia
+user_country	95	El Salvador
+user_country	96	Syria
+user_country	97	Thailand
+user_country	98	Tunisia
+user_country	99	Turkey
+user_country	100	Trinidad
+user_country	101	Taiwan
+user_country	102	Ukraine
+user_country	103	United States
+user_country	104	Uruguay
+user_country	105	Uzbekistan
+user_country	106	Venezuela
+user_country	107	Vietnam
+user_country	108	Yemen
+user_country	109	South Africa
+user_country	110	Zimbabwe
+user_language	1	English
+user_language	2	Japanese
+user_language	3	German
+user_language	4	French
+user_language	5	Spanish
+user_language	6	Italian
+user_language	7	Korean
+user_language	8	TChinese
+user_language	9	Portuguese
+user_language	11	Polish
+user_language	12	Russian
+user_language	13	Swedish
+user_language	14	Turkish
+user_language	15	Norwegian
+user_language	16	Dutch
+user_language	17	SChinese
+video_standard	1	NTSC
+video_standard	2	NTSC-J
+video_standard	3	PAL
+xma_decoder	old	old
+xma_decoder	new	new
+xma_decoder	master	master
+xma_decoder	fake	fake

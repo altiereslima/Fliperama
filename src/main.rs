@@ -19,6 +19,7 @@ mod paths;
 mod pixel_aa;
 mod scrape;
 mod xbox_content;
+mod edge;
 mod systems;
 mod ui;
 

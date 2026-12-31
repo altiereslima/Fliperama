@@ -61,6 +61,7 @@ pub struct Overlay {
     opened: Instant,
     confirm_exit: bool,
     xbox_content: Option<super::xbox::State>,
+    edge: Option<super::edge::Menu>,
 }
 
 fn state_path(s: &Session, slot: usize) -> PathBuf {
@@ -82,7 +83,7 @@ pub fn save_png(path: &PathBuf, w: u32, h: u32, rgba: Vec<u8>) {
 
 impl Overlay {
     pub fn new(_s: &mut Session) -> Overlay {
-        Overlay { page: Page::Main, sel: 0, slot: 0, opt_sel: 0, opt_advanced: false, ctl_sel: 0, ctl_keyboard: false, ctl_capture: None, ctl_prev: 0, ctl_stick_armed: false, opened: Instant::now(), confirm_exit: false, xbox_content: None }
+        Overlay { page: Page::Main, sel: 0, slot: 0, opt_sel: 0, opt_advanced: false, ctl_sel: 0, ctl_keyboard: false, ctl_capture: None, ctl_prev: 0, ctl_stick_armed: false, opened: Instant::now(), confirm_exit: false, xbox_content: None, edge: None }
     }
 
     /// Durante a troca: algum analógico foi empurrado (depois de voltar ao centro)?
@@ -110,7 +111,7 @@ impl Overlay {
             Item::Resume, Item::Save, Item::Load, Item::CaptureScreen, Item::Filter,
             Item::Scaling, Item::Fullscreen, Item::Framing, Item::Controls,
         ];
-        if !s.rt.options.defs.is_empty() {
+        if s.det.system == System::Xbox360 || !s.rt.options.defs.is_empty() {
             v.push(Item::Options);
         }
         if s.det.system == System::Xbox360 {
@@ -134,6 +135,11 @@ impl Overlay {
         let sysid = s.det.system.info().id.to_string();
         // ignora a primeira leitura (o mesmo botão que abriu o menu)
         let navs: &[Nav] = if self.opened.elapsed() < Duration::from_millis(120) { &[] } else { navs };
+        if let Some(menu) = &mut self.edge {
+            p.rect_filled(m.screen, CornerRadius::ZERO, Color32::from_black_alpha(233));
+            if !menu.frame(p, m, navs) { self.edge = None; }
+            return (false, out);
+        }
         if self.page == Page::XboxContent {
             p.rect_filled(m.screen, CornerRadius::ZERO, Color32::from_black_alpha(233));
             if let Some(content) = &mut self.xbox_content {
@@ -224,7 +230,11 @@ impl Overlay {
                                 self.ctl_prev = input.held_phys();
                             }
                             Item::Options if *nav == Nav::Accept => {
-                                self.page = Page::Options;
+                                if s.det.system == System::Xbox360 {
+                                    self.edge = Some(super::edge::Menu::new(false));
+                                } else {
+                                    self.page = Page::Options;
+                                }
                                 self.opt_sel = 0;
                             }
                             Item::XboxContent if *nav == Nav::Accept => {
@@ -479,7 +489,7 @@ impl Overlay {
                         }
                         Item::Filter => (IC_TV, tr("Filtro de tela"), Some(tr(s.rt.video.filter.label()).into())),
                         Item::Scaling => (IC_TV, tr("Escala"), Some(tr(s.rt.video.scaling.label()).into())),
-                        Item::Fullscreen => (IC_TV, tr("Modo de exibição"), Some(tr(if cfg.fullscreen { "Tela cheia" } else { "Janela" }).into())),
+                        Item::Fullscreen => (IC_TV, tr("Tela cheia ou janela"), Some(tr(if cfg.fullscreen { "Tela cheia" } else { "Janela" }).into())),
                         Item::Framing => (IC_TUNE, tr("Enquadramento"), Some(format!("{}%", s.rt.video.framing.zoom))),
                         Item::Controls => (IC_GAME, tr("Controles"), None),
                         Item::Options => (IC_TUNE, tr("Opções do sistema"), None),
