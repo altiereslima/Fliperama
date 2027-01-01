@@ -44,8 +44,15 @@ pub(super) struct Menu {
     target: usize,
 }
 
-fn label(key: &str) -> &str {
-    tr(match key {
+fn category(name: &str) -> String {
+    crate::i18n::xenia(&format!("@{name}")).map_or_else(|| label(name), |(text, _)| text.into())
+}
+
+fn label(key: &str) -> String {
+    if let Some((name, _)) = crate::i18n::xenia(key) {
+        return name.into();
+    }
+    let known = tr(match key {
         "lr_players" => "Controles conectados",
         "lr_follow_language" => "Usar idioma do Fliperama",
         "user_language" => "Idioma do Xbox 360",
@@ -67,7 +74,38 @@ fn label(key: &str) -> &str {
         "Video" => "Vídeo",
         "Audio" => "Áudio",
         _ => key,
-    })
+    });
+    // Sem nome próprio (em inglês), a chave vira texto legível.
+    if known != key || !key.contains('_') {
+        return known.into();
+    }
+    let text = key.trim_start_matches("lr_").replace('_', " ");
+    text[..1].to_uppercase() + &text[1..]
+}
+
+fn choice<'a>(key: &str, id: &str, name: &'a str) -> &'a str {
+    match (key, id) {
+        ("media_type", "auto") | ("spirv_version_override", "auto") => tr("Automático"),
+        ("media_type", "hdd") => tr("Disco rígido"),
+        ("media_type", "odd") => tr("Disco (DVD)"),
+        ("apu", "nop") => tr("Sem som"),
+        ("edram_tile_count", "standard") => tr("Padrão"),
+        ("edram_tile_count", "extended") => tr("Estendida"),
+        ("internal_display_resolution", "17") => tr("Personalizada"),
+        ("occlusion_query", "fake") => tr("Simulado"),
+        ("occlusion_query", "fast") => tr("Rápido"),
+        ("occlusion_query", "fast-alt") => tr("Rápido alternativo"),
+        ("occlusion_query", "strict") => tr("Exato"),
+        ("xma_decoder", "old") => tr("Antigo"),
+        ("xma_decoder", "new") => tr("Novo"),
+        ("xma_decoder", "fake") => tr("Sem som"),
+        ("user_language", _) => match id {
+            "1" => "English", "2" => "日本語", "3" => "Deutsch", "4" => "Français", "5" => "Español", "6" => "Italiano",
+            "7" => "한국어", "8" => "繁體中文", "9" => "Português", "11" => "Polski", "12" => "Русский", "13" => "Svenska",
+            "14" => "Türkçe", "15" => "Norsk", "16" => "Nederlands", "17" => "简体中文", _ => name,
+        },
+        _ => name,
+    }
 }
 
 fn display(cfg: &Config, cat: &str, k: &str) -> String {
@@ -86,9 +124,6 @@ fn display(cfg: &Config, cat: &str, k: &str) -> String {
         return "••••••".into();
     }
     match (k, value.as_str()) {
-        ("user_language", "9") => "Português · 9".into(),
-        ("user_language", "1") => "English · 1".into(),
-        ("user_language", "5") => "Español · 5".into(),
         ("user_country", "13") => "Brasil · 13".into(),
         ("user_country", "103") => "USA · 103".into(),
         ("user_country", "31") => "España · 31".into(),
@@ -97,7 +132,8 @@ fn display(cfg: &Config, cat: &str, k: &str) -> String {
             .iter()
             .find(|(id, _)| *id == value)
             .map(|(id, name)| {
-                if id == name {
+                let name = choice(k, id, name);
+                if *id == name {
                     name.to_string()
                 } else {
                     format!("{name} · {id}")
@@ -195,7 +231,7 @@ impl Menu {
                         if keys.iter().any(|key| key.contains(&query))
                             || [
                                 cat.as_str(),
-                                label(&cat),
+                                &category(&cat),
                                 tr("Gerenciar perfis"),
                                 tr("Criar perfil"),
                                 tr("Excluir perfil"),
@@ -208,7 +244,7 @@ impl Menu {
                         continue;
                     }
                     for k in keys {
-                        if [k.as_str(), label(&k), cat.as_str()]
+                        if [k.as_str(), &label(&k), cat.as_str(), &category(&cat)]
                             .iter()
                             .any(|s| s.to_lowercase().replace(' ', "_").contains(&query))
                         {
@@ -281,7 +317,7 @@ impl Menu {
                     ((v.as_integer().unwrap_or(1) - 1 + dir).rem_euclid(end) + 1).to_string()
                 } else if nav == Nav::Accept {
                     let text = raw(v);
-                    self.input(Input::Value(cat, key.clone()), &key, text);
+                    self.input(Input::Value(cat, key.clone()), &label(&key), text);
                     return Ok(());
                 } else if let Some(value) = v.as_integer() {
                     value.saturating_add(dir).to_string()
@@ -417,7 +453,7 @@ impl Menu {
             Page::Home => tr("Opções do sistema").into(),
             Page::Profiles => tr("Perfis e controles").into(),
             Page::Results(term) => format!("{}  ·  {}", tr("Busca"), term),
-            Page::Group(name) => label(name).to_owned(),
+            Page::Group(name) => category(name),
         };
         p.text(
             pos2(x, y),
@@ -488,15 +524,18 @@ impl Menu {
                         "apply_patches" => tr("Lê os patches ativos na pasta patches ao lado do jogo e confere se são compatíveis com a versão em uso."),
                         "guest_display_refresh_cap" => tr("Mantém o ritmo do console em 50 ou 60 Hz. O VSync da tela fica nas configurações do Fliperama."),
                         "storage_root" => tr("O Fliperama controla a pasta de saves."),
-                        _ => c.help(key),
+                        _ => crate::i18n::xenia(key).map_or_else(|| c.help(key), |(_, help)| help),
                     };
-                    let default = c.default(cat,key).map(raw).unwrap_or_default();
+                    let default = c.default(cat,key).map(|v| match v.as_bool() {
+                        Some(on) => tr(if on { "Ligado" } else { "Desligado" }).into(),
+                        None => raw(v),
+                    }).unwrap_or_default();
                     let desc = format!("[{cat}]\n{key}\n\n{} {default}\n\n{help}",tr("Padrão"));
                     let arrows = !c.get(cat,key).is_str() || choices(key).len() > 1;
-                    (label(key).into(), Some(display(c,cat,key)), desc, arrows, None)
+                    (label(key), Some(display(c,cat,key)), desc, arrows, None)
                 }
                 Row::Group(group,n) => (
-                    label(group).into(), Some(n.to_string()),
+                    category(group), Some(n.to_string()),
                     localized("{} opções em xenia-edge.config.toml",&[n]), false, Some(IC_TUNE),
                 ),
                 Row::Search => (

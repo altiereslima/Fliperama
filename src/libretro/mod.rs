@@ -94,11 +94,35 @@ pub struct LoadTimes {
     pub hw_ms: f64,
 }
 
+/// Conquista entregue pelo núcleo do Xbox 360 (mesma disposição da struct em C).
+#[repr(C)]
+struct RawAchievement {
+    gamerscore: u32,
+    award: u32,
+    icon_bytes: u32,
+    name: [u8; 256],
+    text: [u8; 512],
+    icon: [u8; 65536],
+}
+
+type NextAchievement = unsafe extern "C" fn(*mut RawAchievement) -> bool;
+
+pub struct Achievement {
+    pub gamerscore: u32,
+    /// Prêmio de avatar, sem pontos.
+    pub award: bool,
+    pub name: String,
+    pub text: String,
+    /// PNG do próprio jogo; pode vir vazio.
+    pub icon: Vec<u8>,
+}
+
 pub struct Runtime {
     fns: CoreFns,
     _lib: Library,
     frontend_pause: Option<unsafe extern "C" fn(bool)>,
     shader_busy: Option<unsafe extern "C" fn() -> bool>,
+    next_achievement: Option<NextAchievement>,
     pub core_name: &'static str,
     pub system: System,
     pub library_name: String,
@@ -736,11 +760,11 @@ impl Runtime {
     pub fn load(p: LoadParams, video: Video, audio: AudioOut) -> Result<Box<Runtime>> {
         unsafe {
             if !RT.is_null() {
-                bail!("já existe um jogo carregado");
+                bail!("{}", crate::i18n::tr("já existe um jogo carregado"));
             }
             fliperama_set_log_sink(log_sink);
             let t0 = Instant::now();
-            let lib = Library::new(&p.core_path).with_context(|| format!("carregando {}", p.core_path.display()))?;
+            let lib = Library::new(&p.core_path).with_context(|| crate::i18n::text("carregando {}", &[&p.core_path.display()]))?;
             let fns = CoreFns {
                 init: sym(&lib, "retro_init")?,
                 deinit: sym(&lib, "retro_deinit")?,
@@ -765,7 +789,7 @@ impl Runtime {
                 get_memory_size: sym(&lib, "retro_get_memory_size")?,
             };
             if (fns.api_version)() != RETRO_API_VERSION {
-                bail!("versão de API libretro incompatível");
+                bail!("{}", crate::i18n::tr("versão de API libretro incompatível"));
             }
             let lib_ms = t0.elapsed().as_secs_f64() * 1000.0;
             let mut presets = options::presets_for(p.core_name);
@@ -799,11 +823,14 @@ impl Runtime {
                 .ok().map(|symbol| *symbol);
             let frontend_pause = lib.get::<unsafe extern "C" fn(bool)>(b"fliperama_xbox360_set_paused\0")
                 .ok().map(|symbol| *symbol);
+            let next_achievement = lib.get::<NextAchievement>(b"fliperama_xbox360_next_achievement\0")
+                .ok().map(|symbol| *symbol);
             let mut boxed = Box::new(Runtime {
                 fns,
                 _lib: lib,
                 frontend_pause,
                 shader_busy,
+                next_achievement,
                 core_name: p.core_name,
                 system: det.system,
                 library_name: String::new(),
@@ -886,7 +913,7 @@ impl Runtime {
             let t3 = Instant::now();
             log::debug!("retro_load_game {} bytes", r.content_data.len());
             if !(r.fns.load_game)(&info) {
-                let e = anyhow!("o núcleo {} recusou o jogo {}", r.library_name, path.display());
+                let e = anyhow!(crate::i18n::text("o núcleo {} recusou o jogo {}", &[&r.library_name, &path.display()]));
                 (r.fns.deinit)();
                 RT = std::ptr::null_mut();
                 return Err(e);
@@ -912,7 +939,7 @@ impl Runtime {
             if let Some(cb) = r.hw_cb {
                 if cb.context_type == HW_CONTEXT_VULKAN {
                     let vk = vulkan::VulkanHw::create(av.geometry.max_width, av.geometry.max_height)
-                        .context("inicializando Vulkan")?;
+                        .context(crate::i18n::tr("inicializando Vulkan"))?;
                     r.vulkan = Some(vk);
                     if let Some(reset) = cb.context_reset {
                         reset();
@@ -940,7 +967,26 @@ impl Runtime {
         }
     }
 
-    /// Roda um quadro de emulação.
+    /// Próxima conquista ainda não mostrada.
+    pub fn next_achievement(&self) -> Option<Achievement> {
+        let next = self.next_achievement?;
+        let mut raw = Box::new(unsafe { std::mem::zeroed::<RawAchievement>() });
+        if !unsafe { next(&mut *raw) } {
+            return None;
+        }
+        let text = |bytes: &[u8]| {
+            let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+            String::from_utf8_lossy(&bytes[..end]).trim().to_owned()
+        };
+        Some(Achievement {
+            gamerscore: raw.gamerscore,
+            award: raw.award != 0,
+            name: text(&raw.name),
+            text: text(&raw.text),
+            icon: raw.icon[..(raw.icon_bytes as usize).min(raw.icon.len())].to_vec(),
+        })
+    }
+
     pub fn shader_busy(&self) -> bool {
         self.shader_busy.is_some_and(|busy| unsafe { busy() })
     }
@@ -1169,7 +1215,7 @@ fn prepare_content(c: &Content, need_fullpath: bool) -> Result<(PathBuf, Vec<u8>
             if need_fullpath || p.is_dir() {
                 Ok((p.clone(), Vec::new()))
             } else {
-                let data = std::fs::read(p).with_context(|| format!("lendo {}", p.display()))?;
+                let data = std::fs::read(p).with_context(|| crate::i18n::text("lendo {}", &[&p.display()]))?;
                 Ok((p.clone(), data))
             }
         }

@@ -1,0 +1,298 @@
+# Opções do Xenia Edge: chave | nome pt | ajuda pt | nome es | ajuda es
+apu | Sistema de áudio | O Fliperama cuida da saída de som. | Sistema de audio | Fliperama gestiona la salida de sonido.
+apu_max_queued_frames | Quadros de áudio na fila | Cada um soma cerca de 5 ms de atraso. Valores baixos podem causar estalos. De 4 a 64. | Cuadros de audio en cola | Cada uno añade unos 5 ms de retraso. Los valores bajos pueden causar chasquidos. De 4 a 64.
+ffmpeg_verbose | Registro detalhado do FFmpeg | Grava no log as mensagens de depuração do FFmpeg. | Registro detallado de FFmpeg | Guarda en el registro los mensajes de depuración de FFmpeg.
+use_dedicated_xma_thread | Decodificar XMA em thread própria | Alivia a thread do jogo, mas alguns jogos podem ler dados de som atrasados. | Decodificar XMA en un hilo propio | Alivia el hilo del juego, pero algunos juegos pueden leer datos de sonido atrasados.
+volume | Volume geral | De 0 (mudo) a 100 (máximo). | Volumen general | De 0 (silencio) a 100 (máximo).
+xma_decoder | Decodificador XMA | Versão usada para decodificar o som. "fake" deixa o jogo sem som. | Decodificador XMA | Versión usada para decodificar el sonido. "fake" deja el juego sin sonido.
+accurate_fpscr_status | Status exato do FPSCR | Registra as exceções de ponto flutuante como no console. Nenhum jogo conhecido precisa e custa desempenho. | Estado exacto del FPSCR | Registra las excepciones de coma flotante como en la consola. Ningún juego conocido lo necesita y cuesta rendimiento.
+accurate_vmx_denormal_flush | Zerar denormais do VMX | Imita o console nas contas vetoriais. Custa desempenho e raramente faz diferença. | Anular denormales del VMX | Imita a la consola en los cálculos vectoriales. Cuesta rendimiento y rara vez importa.
+break_condition_gpr | Parada: registrador comparado | Depuração. Registrador GPR usado na condição de parada. | Parada: registro comparado | Depuración. Registro GPR usado en la condición de parada.
+break_condition_op | Parada: operador | Depuração. Operador de comparação da condição de parada. | Parada: operador | Depuración. Operador de comparación de la condición de parada.
+break_condition_truncate | Parada: usar 32 bits | Depuração. Compara apenas os 32 bits baixos do valor. | Parada: usar 32 bits | Depuración. Compara solo los 32 bits bajos del valor.
+break_condition_value | Parada: valor | Depuração. Valor comparado na condição de parada. | Parada: valor | Depuración. Valor comparado en la condición de parada.
+break_on_debugbreak | Parar em __debugbreak | Depuração. Para quando o jogo pede uma parada do depurador. | Parar en __debugbreak | Depuración. Se detiene cuando el juego pide una parada del depurador.
+break_on_instruction | Parar em um endereço | Depuração. Para antes de executar o endereço informado. | Parar en una dirección | Depuración. Se detiene antes de ejecutar la dirección indicada.
+break_on_unimplemented_instructions | Parar em instrução não suportada | Depuração. Sem depurador aberto, o emulador fecha. | Parar en instrucción no admitida | Depuración. Sin un depurador abierto, el emulador se cierra.
+clock_no_scaling | Relógio sem escala | Usa direto a hora do computador e ignora o ajuste de velocidade. | Reloj sin escala | Usa directamente la hora del equipo e ignora el ajuste de velocidad.
+clock_source_raw | Relógio do processador | Mede o tempo direto pelo processador. Exige TSC constante. | Reloj del procesador | Mide el tiempo directamente con el procesador. Requiere TSC constante.
+context_promote_vec128 | Otimizar registradores vetoriais | Mantém os vetores em registradores do processador. Mais rápido, mas pode deixar alguns jogos instáveis. | Optimizar registros vectoriales | Mantiene los vectores en registros del procesador. Más rápido, pero puede volver inestables algunos juegos.
+cpu | Processador emulado | Sem efeito. Só existe uma opção neste núcleo. | Procesador emulado | Sin efecto. Solo existe una opción en este núcleo.
+cpu_trace_mask | Rastrear a CPU | Depuração. Escolhe o que registrar: 1 instruções, 2 dados, 4 chamadas, 7 tudo. | Rastrear la CPU | Depuración. Elige qué registrar: 1 instrucciones, 2 datos, 4 llamadas, 7 todo.
+debug_symbol_loader | Depurar carga de símbolos | Depuração. Registra e valida a carga de símbolos do Windows. | Depurar la carga de símbolos | Depuración. Registra y valida la carga de símbolos de Windows.
+debugprint_trap_log | Enviar mensagens ao depurador | Depuração. Repassa as mensagens internas do jogo ao depurador ativo. | Enviar mensajes al depurador | Depuración. Envía los mensajes internos del juego al depurador activo.
+disable_context_promotion | Desligar promoção de contexto | Corrige alguns jogos de esporte, com perda de desempenho. | Desactivar promoción de contexto | Corrige algunos juegos deportivos, con pérdida de rendimiento.
+disable_instruction_infocache | Desligar cache de instruções | Deixa de guardar quais instruções acessam dispositivos do console. | Desactivar caché de instrucciones | Deja de guardar qué instrucciones acceden a dispositivos de la consola.
+disable_prefetch_and_cachecontrol | Ignorar controle de cache | Ignora instruções pensadas para o cache do Xbox 360. Pode melhorar o desempenho. | Ignorar control de caché | Ignora instrucciones pensadas para la caché de Xbox 360. Puede mejorar el rendimiento.
+disassemble_functions | Desmontar funções | Depuração. Gera o código legível de cada função traduzida. | Desensamblar funciones | Depuración. Genera el código legible de cada función traducida.
+dump_translated_hir_functions | Salvar código intermediário | Depuração. Salva em disco as funções traduzidas. | Guardar código intermedio | Depuración. Guarda en disco las funciones traducidas.
+elide_e0_check | Dispensar checagem e0 | Pula uma checagem de memória em acessos comuns. Um pouco mais rápido. | Omitir comprobación e0 | Omite una comprobación de memoria en accesos comunes. Un poco más rápido.
+emit_inline_mmio_checks | Checar dispositivos no código | Verifica o acesso a dispositivos direto no código em vez de usar exceções. | Comprobar dispositivos en el código | Comprueba el acceso a dispositivos en el propio código en vez de usar excepciones.
+emit_mmio_aware_stores_for_recorded_exception_addresses | Gravações rápidas em dispositivos | Usa endereços já conhecidos para evitar exceções lentas. | Escrituras rápidas en dispositivos | Usa direcciones ya conocidas para evitar excepciones lentas.
+emit_source_annotations | Anotar código gerado | Depuração. Deixa o código gerado mais fácil de ler. | Anotar código generado | Depuración. Hace más fácil de leer el código generado.
+enable_early_precompilation | Compilar funções na abertura | Evita engasgos na primeira vez que cada função roda. A abertura demora mais. | Compilar funciones al iniciar | Evita tirones la primera vez que se ejecuta cada función. El inicio tarda más.
+ignore_trap_instructions | Ignorar instruções trap | Melhora o desempenho em jogos que fazem muitas checagens internas. | Ignorar instrucciones trap | Mejora el rendimiento en juegos con muchas comprobaciones internas.
+ignore_undefined_externs | Ignorar funções ausentes | Não fecha o jogo quando ele chama uma função não suportada. | Ignorar funciones ausentes | No cierra el juego cuando llama a una función no admitida.
+inline_loadclock | Ler o relógio direto | Lê a hora já calculada, sem uma chamada extra. | Leer el reloj directamente | Lee la hora ya calculada, sin una llamada extra.
+inline_mmio_access | Acesso direto a dispositivos | Acelera o acesso do jogo aos dispositivos do console. | Acceso directo a dispositivos | Acelera el acceso del juego a los dispositivos de la consola.
+load_module_map | Arquivo de símbolos | Depuração. Arquivo .map com os nomes das funções do jogo. | Archivo de símbolos | Depuración. Archivo .map con los nombres de las funciones del juego.
+log_lr_at_instruction | Registrar chamadas em endereços | Depuração. Endereços separados por vírgula. | Registrar llamadas en direcciones | Depuración. Direcciones separadas por comas.
+log_lr_condition_gpr | Registro: registrador | Depuração. Só registra quando este registrador tem o valor escolhido. Negativo registra tudo. | Registro: registro GPR | Depuración. Solo registra cuando este registro tiene el valor elegido. Negativo registra todo.
+log_lr_condition_value | Registro: valor | Depuração. Valor que o registrador precisa ter. | Registro: valor | Depuración. Valor que debe tener el registro.
+log_safepoint_pc | Registrar pontos seguros | Depuração. Ajuda a achar onde o jogo travou. Custa desempenho. | Registrar puntos seguros | Depuración. Ayuda a encontrar dónde se bloqueó el juego. Cuesta rendimiento.
+no_reserved_ops | Ignorar operações reservadas | Teste. Pode causar erros no jogo. | Ignorar operaciones reservadas | Prueba. Puede causar errores en el juego.
+no_round_to_single | Não arredondar números | Teste. Quebra jogos. | No redondear números | Prueba. Rompe juegos.
+permit_float_constant_evaluation | Calcular constantes antes | Pode gerar resultados errados nas contas do jogo. | Calcular constantes antes | Puede generar resultados erróneos en los cálculos del juego.
+pvr | Modelo do processador | Identificação do processador vista pelo jogo. | Modelo del procesador | Identificación del procesador que ve el juego.
+record_mmio_access_exceptions | Gravar acessos a dispositivos | Guarda os endereços para acelerar a próxima execução. | Guardar accesos a dispositivos | Guarda las direcciones para acelerar la próxima ejecución.
+store_all_context_values | Guardar todo o contexto | Depuração. Mantém gravações que seriam descartadas. | Guardar todo el contexto | Depuración. Conserva escrituras que se descartarían.
+trace_function_coverage | Contar execuções | Depuração. Conta quantas vezes cada instrução roda. | Contar ejecuciones | Depuración. Cuenta cuántas veces se ejecuta cada instrucción.
+use_fast_dot_product | Produto escalar rápido | Cerca de três vezes mais rápido, com pequenas diferenças em 3% dos resultados. | Producto escalar rápido | Unas tres veces más rápido, con pequeñas diferencias en el 3% de los resultados.
+validate_hir | Validar tradução | Depuração. Confere o código intermediário durante a tradução. | Validar traducción | Depuración. Comprueba el código intermedio durante la traducción.
+writable_code_segments | Código regravável | Permite que o jogo altere o próprio código na memória. | Código modificable | Permite que el juego modifique su propio código en memoria.
+defaults_date | Versão dos padrões | Uso interno. Não altere. | Versión de los valores | Uso interno. No modificar.
+allow_nui_initialization | Ativar Kinect | Use só para testar jogos de Kinect. | Activar Kinect | Úsalo solo para probar juegos de Kinect.
+audio_flag | Modo de áudio do console | Combina saída analógica e digital. 0x00000000 é estéreo digital e 0x00010000 é Dolby Digital. | Modo de audio de la consola | Combina salida analógica y digital. 0x00000000 es estéreo digital y 0x00010000 es Dolby Digital.
+internal_display_resolution | Resolução do console | Resolução de tela informada ao jogo. Nem todos os jogos aceitam. O padrão é 1280x720. | Resolución de la consola | Resolución de pantalla que se informa al juego. No todos los juegos la aceptan. La predeterminada es 1280x720.
+use_50Hz_mode | Modo PAL 50 Hz | Roda o jogo a 50 Hz, como nos consoles europeus. | Modo PAL 50 Hz | Ejecuta el juego a 50 Hz, como en las consolas europeas.
+user_country | País do Xbox 360 | País informado ao jogo. | País de la Xbox 360 | País que se informa al juego.
+user_language | Idioma do Xbox 360 | Idioma informado ao jogo, se ele tiver suporte. | Idioma de la Xbox 360 | Idioma que se informa al juego, si lo admite.
+video_standard | Padrão de vídeo | NTSC, NTSC-J (Japão) ou PAL. | Estándar de vídeo | NTSC, NTSC-J (Japón) o PAL.
+widescreen | Tela larga | Ligado usa 16:9. Desligado usa 4:3. | Pantalla panorámica | Activado usa 16:9. Desactivado usa 4:3.
+dashboard_game_library | Biblioteca no painel do console | Mostra a biblioteca de jogos no painel do Xbox 360. | Biblioteca en el panel de la consola | Muestra la biblioteca de juegos en el panel de Xbox 360.
+license_mask | Licença dos jogos Arcade | 0 é demonstração, 1 é jogo completo. -1 libera tudo e pode causar erros. | Licencia de los juegos Arcade | 0 es demostración, 1 es juego completo. -1 activa todo y puede causar errores.
+media_type | Tipo de mídia | Informa ao jogo se ele roda do disco ou do HD. O automático serve para quase todos. | Tipo de medio | Indica al juego si se ejecuta desde el disco o el disco duro. El automático sirve para casi todos.
+fps_overlay | FPS na janela do Xenia | Sem efeito aqui. Use Mostrar FPS nas configurações do Fliperama. | FPS en la ventana de Xenia | Sin efecto aquí. Usa Mostrar FPS en los ajustes de Fliperama.
+host_present_from_non_ui_thread | Apresentar pela thread da GPU | Vale só para a janela do Xenia. Sem efeito no Fliperama. | Presentar desde el hilo de la GPU | Solo para la ventana de Xenia. Sin efecto en Fliperama.
+present_letterbox | Barras para manter a proporção | Vale só para a janela do Xenia. Sem efeito no Fliperama. | Barras para mantener la proporción | Solo para la ventana de Xenia. Sin efecto en Fliperama.
+present_render_pass_clear | Limpeza na apresentação | Vale só para a janela do Xenia. Sem efeito no Fliperama. | Limpieza en la presentación | Solo para la ventana de Xenia. Sin efecto en Fliperama.
+present_safe_area_x | Área segura horizontal | Vale só para a janela do Xenia. Sem efeito no Fliperama. | Área segura horizontal | Solo para la ventana de Xenia. Sin efecto en Fliperama.
+present_safe_area_y | Área segura vertical | Vale só para a janela do Xenia. Sem efeito no Fliperama. | Área segura vertical | Solo para la ventana de Xenia. Sin efecto en Fliperama.
+shader_status_overlay | Aviso de shaders do Xenia | Sem efeito aqui. O Fliperama tem o próprio aviso. | Aviso de shaders de Xenia | Sin efecto aquí. Fliperama tiene su propio aviso.
+lr_follow_language | Usar idioma do Fliperama | O jogo recebe o mesmo idioma e país do Fliperama. | Usar el idioma de Fliperama | El juego recibe el mismo idioma y país que Fliperama.
+lr_players | Controles conectados | Quantos controles e perfis entram no console, de 1 a 4. | Controles conectados | Cuántos controles y perfiles entran en la consola, de 1 a 4.
+alu_round_toward_zero | Arredondar como o console | Corrige a geometria de alguns jogos, como os da Volition. Pode custar desempenho. | Redondear como la consola | Corrige la geometría de algunos juegos, como los de Volition. Puede costar rendimiento.
+anisotropic_override | Filtro anisotrópico | Deixa as texturas inclinadas mais nítidas. -1 mantém o do jogo, 0 desliga e 5 força 16x. | Filtro anisotrópico | Hace más nítidas las texturas inclinadas. -1 mantiene el del juego, 0 lo desactiva y 5 fuerza 16x.
+async_shader_compilation | Compilar shaders em segundo plano | Evita engasgos, mas a imagem pode falhar por instantes na primeira vez. | Compilar shaders en segundo plano | Evita tirones, pero la imagen puede fallar por momentos la primera vez.
+async_shader_skip_draws | Pular objetos sem shader pronto | Evita engasgos. O objeto aparece alguns quadros depois. | Omitir objetos sin shader listo | Evita tirones. El objeto aparece unos cuadros después.
+async_shader_vs_interpreter | Interpretar shaders novos | Mostra a geometria enquanto o shader compila. Exige a compilação em segundo plano. | Interpretar shaders nuevos | Muestra la geometría mientras el shader se compila. Requiere la compilación en segundo plano.
+async_shader_vs_interpreter_debug_color | Mostrar shaders provisórios | Depuração. Pinta de cinza a geometria provisória. | Mostrar shaders provisionales | Depuración. Pinta de gris la geometría provisional.
+clear_memory_page_state | Atualizar páginas de memória | Ligue se a imagem quebrar. Custa um pouco de desempenho. | Actualizar páginas de memoria | Actívalo si la imagen falla. Cuesta algo de rendimiento.
+depth_bias_shader_offset | Corrigir decalques piscando | Evita que marcas e sombras coladas em superfícies pisquem. | Corregir calcomanías que parpadean | Evita que parpadeen marcas y sombras pegadas a superficies.
+depth_float24_convert_in_pixel_shader | Profundidade de 24 bits no shader | Evita listras em partes da imagem. Custa desempenho. | Profundidad de 24 bits en el shader | Evita franjas en partes de la imagen. Cuesta rendimiento.
+depth_float24_round | Arredondar profundidade | Recomendado deixar desligado. | Redondear profundidad | Se recomienda dejarlo desactivado.
+direct_host_resolve | Cópia direta da imagem | Economiza uma etapa da GPU. Desligue se a imagem falhar. | Copia directa de la imagen | Ahorra un paso de la GPU. Desactívalo si la imagen falla.
+draw_resolution_native_distortion_lod | Corrigir distorções em alta resolução | Elimina pontos em reflexos e água. Essas texturas perdem detalhe ampliado. | Corregir distorsiones en alta resolución | Elimina puntos en reflejos y agua. Esas texturas pierden detalle ampliado.
+draw_resolution_scale_learn_downsamples | Corrigir brilho em alta resolução | Mantém os efeitos de desfoque no tamanho original para evitar blocos e listras. | Corregir brillo en alta resolución | Mantiene los efectos de desenfoque en su tamaño original para evitar bloques y franjas.
+draw_resolution_scale_threshold | Não ampliar superfícies pequenas | Largura em pixels até a qual nada é ampliado. 0 desliga. | No ampliar superficies pequeñas | Ancho en píxeles hasta el cual no se amplía nada. 0 lo desactiva.
+draw_resolution_scale_x | Resolução interna horizontal | Multiplica a largura da imagem, de 1 a 7. Use o mesmo valor na vertical. | Resolución interna horizontal | Multiplica el ancho de la imagen, de 1 a 7. Usa el mismo valor en vertical.
+draw_resolution_scale_y | Resolução interna vertical | Multiplica a altura da imagem, de 1 a 7. Use o mesmo valor na horizontal. | Resolución interna vertical | Multiplica la altura de la imagen, de 1 a 7. Usa el mismo valor en horizontal.
+draw_resolution_scaled_noise_textures | Ruído fino em alta resolução | Deixa mais discreta a grade de sombras e oclusão em resoluções maiores. | Ruido fino en alta resolución | Hace más discreta la trama de sombras y oclusión en resoluciones mayores.
+draw_resolution_scaled_texture_offsets | Ajustar deslocamento de texturas | Melhora sombras e brilho em alguns jogos com resolução maior. | Ajustar desplazamiento de texturas | Mejora sombras y brillo en algunos juegos con mayor resolución.
+edram_tile_count | Tamanho da EDRAM | "extended" só serve para patches de alta resolução. Usa mais memória. | Tamaño de la EDRAM | "extended" solo sirve para parches de alta resolución. Usa más memoria.
+enable_host_buffer | Compartilhar a memória com a GPU | Evita cópias entre o processador e a placa de vídeo. | Compartir la memoria con la GPU | Evita copias entre el procesador y la tarjeta gráfica.
+force_convert_triangle_strips_to_lists | Converter tiras de triângulos | Diagnóstico para falhas na geometria. | Convertir tiras de triángulos | Diagnóstico para fallos en la geometría.
+framerate_limit | Limite de FPS | Limita os quadros sem mudar o ritmo do console. 0 deixa sem limite. | Límite de FPS | Limita los cuadros sin cambiar el ritmo de la consola. 0 lo deja sin límite.
+gpu | API gráfica | Este núcleo usa Vulkan. | API gráfica | Este núcleo usa Vulkan.
+gpu_allow_invalid_fetch_constants | Aceitar dados gráficos inválidos | Faz alguns jogos abrirem, com risco de falhas na imagem. | Aceptar datos gráficos no válidos | Permite abrir algunos juegos, con riesgo de fallos en la imagen.
+gpu_allow_invalid_upload_range | Ler memória protegida | Permite que a GPU leia páginas marcadas como sem acesso. | Leer memoria protegida | Permite que la GPU lea páginas marcadas como sin acceso.
+gpu_debug_markers | Marcadores para RenderDoc | Depuração. Identifica cada desenho nas ferramentas gráficas. | Marcadores para RenderDoc | Depuración. Identifica cada dibujo en las herramientas gráficas.
+guest_display_refresh_cap | Sincronizar o relógio do Xbox 360 | Mantém o ritmo do console em 50 ou 60 Hz. Desligado, o jogo corre sem limite. | Sincronizar el reloj de la Xbox 360 | Mantiene el ritmo de la consola en 50 o 60 Hz. Desactivado, el juego corre sin límite.
+memexport_await_pixel_exports | Esperar dados dos shaders de pixel | Necessário em jogos que leem esses dados no processador. | Esperar datos de shaders de píxel | Necesario en juegos que leen esos datos en el procesador.
+memexport_await_vertex_exports | Esperar dados dos shaders de vértice | Raramente necessário. Pode deixar o jogo lento. | Esperar datos de shaders de vértice | Rara vez necesario. Puede ralentizar el juego.
+memexport_barriers_on_guest_sync_only | Menos barreiras na GPU | Só sincroniza quando o jogo pede. Acelera jogos com muitas partículas. Desligue se os efeitos falharem. | Menos barreras en la GPU | Solo sincroniza cuando el juego lo pide. Acelera juegos con muchas partículas. Desactívalo si fallan los efectos.
+memexport_enable | Dados da GPU visíveis à CPU | Alguns jogos precisam. Desligar pode ser mais rápido. | Datos de la GPU visibles para la CPU | Algunos juegos lo necesitan. Desactivarlo puede ser más rápido.
+merge_tiled_frames | Otimização Vulkan (experimental) | Desenha uma só vez as faixas repetidas. Pode usar mais memória de vídeo ou causar erros na imagem. | Optimización Vulkan (experimental) | Dibuja una sola vez las franjas repetidas. Puede usar más memoria de vídeo o causar errores en la imagen.
+native_stencil_value_output | Estêncil nativo | Usa o recurso da placa de vídeo para copiar o estêncil. Desligar é bem mais lento. | Esténcil nativo | Usa la función de la tarjeta gráfica para copiar el esténcil. Desactivarlo es mucho más lento.
+occlusion_query | Testes de visibilidade | Afeta brilhos de lente e exposição. "strict" é exato, "fast" é rápido e "fake" inventa o resultado. | Pruebas de visibilidad | Afecta a destellos de lente y exposición. "strict" es exacto, "fast" es rápido y "fake" inventa el resultado.
+occlusion_query_fake_lower_threshold | Visibilidade falsa: mínimo | Valor mínimo no modo "fake". -1 não grava nada e pode travar jogos. | Visibilidad falsa: mínimo | Valor mínimo en el modo "fake". -1 no escribe nada y puede bloquear juegos.
+occlusion_query_fake_upper_threshold | Visibilidade falsa: máximo | Valor máximo no modo "fake". Deve ser maior que o mínimo. | Visibilidad falsa: máximo | Valor máximo en el modo "fake". Debe ser mayor que el mínimo.
+occlusion_query_full_counters | Contadores completos de visibilidade | Mais fiel e normalmente lento. A maioria dos jogos não precisa. | Contadores completos de visibilidad | Más fiel y normalmente lento. La mayoría de los juegos no lo necesita.
+occlusion_query_log | Registrar testes de visibilidade | Depuração. Grava as estatísticas no log. | Registrar pruebas de visibilidad | Depuración. Guarda las estadísticas en el registro.
+occlusion_query_viz | Pular objetos escondidos | Usa os testes de visibilidade do console para desenhar menos. | Omitir objetos ocultos | Usa las pruebas de visibilidad de la consola para dibujar menos.
+readback_resolve | Leitura de imagem da GPU | Copia imagens da GPU quando o jogo precisa ler. Desligar quebra alguns jogos. | Lectura de imagen de la GPU | Copia imágenes de la GPU cuando el juego necesita leerlas. Desactivarlo rompe algunos juegos.
+readback_resolve_half_pixel_offset | Leitura pelo centro do pixel | Com resolução maior, lê a amostra mais próxima da original. | Lectura por el centro del píxel | Con mayor resolución, lee la muestra más cercana a la original.
+resolve_resolution_scale_fill_half_pixel_offset | Preencher bordas em alta resolução | Elimina a falha de meio pixel nas bordas esquerda e superior. | Rellenar bordes en alta resolución | Elimina el hueco de medio píxel en los bordes izquierdo y superior.
+shader_profiling | Medir compilação de shaders | Depuração. Grava o tempo de cada shader no log. | Medir compilación de shaders | Depuración. Guarda en el registro el tiempo de cada shader.
+shared_memory_zero_copy | Memória da GPU sem cópia | Não recomendado em placas dedicadas. Fica lento e pode corromper a imagem. | Memoria de la GPU sin copia | No recomendado en tarjetas dedicadas. Es lento y puede corromper la imagen.
+spirv_disable_rounding_mode_rte | Desligar arredondamento RTE | Depuração. Permite analisar shaders no RenderDoc. | Desactivar redondeo RTE | Depuración. Permite analizar shaders en RenderDoc.
+spirv_moltenvk_allow_contraction | Ajuste para MoltenVK | Só tem efeito no macOS. | Ajuste para MoltenVK | Solo tiene efecto en macOS.
+spirv_version_override | Versão do SPIR-V | O automático escolhe a melhor para a placa de vídeo. | Versión de SPIR-V | El automático elige la mejor para la tarjeta gráfica.
+submit_on_primary_buffer_end | Enviar comandos mais cedo | Tenta reduzir o atraso da imagem. | Enviar comandos antes | Intenta reducir el retraso de la imagen.
+texture_border_color_frac | Cor de borda das texturas | Necessário para jogos do Xbox original no modo compatível. | Color de borde de las texturas | Necesario para juegos de la Xbox original en modo compatible.
+texture_point_snap | Alinhar texturas ao pixel | Corrige personagens deformados em Dragon's Dogma com resolução 3x e 4x. Pode afetar outros jogos. | Alinear texturas al píxel | Corrige personajes deformados en Dragon's Dogma con resolución 3x y 4x. Puede afectar a otros juegos.
+use_fuzzy_alpha_epsilon | Comparação aproximada de transparência | Evita que transparências pisquem em placas NVIDIA. | Comparación aproximada de transparencia | Evita que parpadeen las transparencias en tarjetas NVIDIA.
+aliased_depth_read_only | Profundidade só para leitura | Trata cor e profundidade que dividem a mesma memória. | Profundidad de solo lectura | Trata color y profundidad que comparten la misma memoria.
+async_shader_inline_hashes | Shaders que devem esperar | Depuração. Lista de shaders que nunca usam substituto provisório. | Shaders que deben esperar | Depuración. Lista de shaders que nunca usan un sustituto provisional.
+debug_msaa_2x_as_4x | MSAA 2x como 4x | Teste. Usa mais memória e não melhora a imagem. | MSAA 2x como 4x | Prueba. Usa más memoria y no mejora la imagen.
+depth_transfer_not_equal_test | Evitar regravar profundidade | Pula profundidades que não mudaram ao copiar. | Evitar reescribir profundidad | Omite profundidades que no cambiaron al copiar.
+dump_shaders | Pasta para salvar shaders | Depuração. Salva os shaders compilados nesta pasta. | Carpeta para guardar shaders | Depuración. Guarda los shaders compilados en esta carpeta.
+execute_unclipped_draw_vs_on_cpu | Estimar área pela CPU | Calcula no processador a área de alguns desenhos. Pode acelerar a GPU. | Estimar área con la CPU | Calcula en el procesador el área de algunos dibujos. Puede acelerar la GPU.
+execute_unclipped_draw_vs_on_cpu_with_scissor | Estimar área com recorte | Aplica a estimativa também aos desenhos com recorte. | Estimar área con recorte | Aplica la estimación también a los dibujos con recorte.
+force_convert_line_loops_to_strips | Converter laços de linhas | Teste de compatibilidade da placa de vídeo. | Convertir bucles de líneas | Prueba de compatibilidad de la tarjeta gráfica.
+force_convert_quad_lists_to_triangle_lists | Converter quadriláteros | Teste de compatibilidade da placa de vídeo. | Convertir cuadriláteros | Prueba de compatibilidad de la tarjeta gráfica.
+force_convert_triangle_fans_to_lists | Converter leques de triângulos | Teste de compatibilidade da placa de vídeo. | Convertir abanicos de triángulos | Prueba de compatibilidad de la tarjeta gráfica.
+gamma_render_target_as_unorm16 | Gama em 16 bits | Mistura de cores mais correta, com uso maior de memória. | Gamma en 16 bits | Mezcla de colores más correcta, con mayor uso de memoria.
+half_pixel_offset | Deslocamento de meio pixel | Comportamento correto do console. Desligar quebra efeitos em alguns jogos. | Desplazamiento de medio píxel | Comportamiento correcto de la consola. Desactivarlo rompe efectos en algunos juegos.
+ignore_32bit_vertex_index_support | Ignorar índices de 32 bits | Teste de compatibilidade da placa de vídeo. | Ignorar índices de 32 bits | Prueba de compatibilidad de la tarjeta gráfica.
+log_draws | Registrar desenhos | Depuração. Grava cada desenho no log. | Registrar dibujos | Depuración. Guarda cada dibujo en el registro.
+log_resolves | Registrar cópias de imagem | Depuração. Grava cada cópia no log. | Registrar copias de imagen | Depuración. Guarda cada copia en el registro.
+log_samplers | Registrar filtros de textura | Depuração. Grava os filtros no log. | Registrar filtros de textura | Depuración. Guarda los filtros en el registro.
+log_texture_loads | Registrar texturas carregadas | Depuração. Grava cada textura no log. | Registrar texturas cargadas | Depuración. Guarda cada textura en el registro.
+log_texture_scaling_skips | Registrar texturas não ampliadas | Depuração. Grava o motivo no log. | Registrar texturas no ampliadas | Depuración. Guarda el motivo en el registro.
+log_transfers | Registrar transferências da EDRAM | Depuração. Grava cada transferência no log. | Registrar transferencias de la EDRAM | Depuración. Guarda cada transferencia en el registro.
+mrt_edram_used_range_clamp_to_min | Limitar área da EDRAM | Estima melhor a memória usada quando há vários alvos de imagem. | Limitar área de la EDRAM | Estima mejor la memoria usada cuando hay varios destinos de imagen.
+no_discard_stencil_in_transfer_pipelines | Não descartar estêncil | Pode melhorar o desempenho em algumas placas de vídeo. | No descartar esténcil | Puede mejorar el rendimiento en algunas tarjetas gráficas.
+non_seamless_cube_map | Bordas de reflexos originais | Imita o console nas emendas dos mapas de reflexo. | Bordes de reflejos originales | Imita a la consola en las uniones de los mapas de reflejos.
+primitive_processor_cache_min_indices | Mínimo de índices no cache | Menor quantidade de índices guardada para reaproveitar no mesmo quadro. | Mínimo de índices en caché | Menor cantidad de índices guardada para reutilizar en el mismo cuadro.
+shader_bisect_cut | Bissecção: cortar shader | Depuração. Encerra o shader na instrução escolhida. | Bisección: cortar shader | Depuración. Termina el shader en la instrucción elegida.
+shader_bisect_instruction | Bissecção: instrução | Depuração. Instrução analisada. -1 desliga. | Bisección: instrucción | Depuración. Instrucción analizada. -1 lo desactiva.
+shader_bisect_probe | Bissecção: o que mostrar | Depuração. 0 valor, 1 inválidos, 2 infinitos, 3 maiores que 1. | Bisección: qué mostrar | Depuración. 0 valor, 1 no válidos, 2 infinitos, 3 mayores que 1.
+shader_bisect_ps_hash | Bissecção: shader | Depuração. Código do shader analisado. Vazio desliga. | Bisección: shader | Depuración. Código del shader analizado. Vacío lo desactiva.
+shader_bisect_register | Bissecção: registrador | Depuração. Registrador mostrado na imagem. -1 desliga. | Bisección: registro | Depuración. Registro mostrado en la imagen. -1 lo desactiva.
+snorm16_render_target_full_range | Faixa completa em 16 bits | Aproveita todos os valores, mas algumas misturas de cor ficam incorretas. | Rango completo en 16 bits | Aprovecha todos los valores, pero algunas mezclas de color son incorrectas.
+spirv_disable_signed_zero_inf_nan_preserve | Não preservar infinitos | Depuração. Muda como os shaders tratam valores inválidos. | No preservar infinitos | Depuración. Cambia cómo tratan los shaders los valores no válidos.
+spirv_fine_derivatives | Derivadas finas | Escolhe o nível das texturas do mesmo jeito em todas as placas. | Derivadas finas | Elige el nivel de las texturas igual en todas las tarjetas.
+spirv_no_contraction_all | Não fundir operações | Depuração. Impede que a placa junte contas em uma só. | No fusionar operaciones | Depuración. Impide que la tarjeta una cálculos en uno solo.
+store_shaders | Salvar shaders | Guarda os shaders para evitar engasgos nas próximas vezes. | Guardar shaders | Guarda los shaders para evitar tirones las próximas veces.
+target_trace_file | Arquivo de captura da GPU | Depuração. Captura que será aberta. | Archivo de captura de la GPU | Depuración. Captura que se abrirá.
+texture_cache_memory_limit_hard | Limite máximo de texturas | Em megabytes. Acima dele, as texturas são apagadas na hora. | Límite máximo de texturas | En megabytes. Por encima, las texturas se eliminan enseguida.
+texture_cache_memory_limit_render_to_texture | Texturas geradas pelo jogo | Parte do limite, em megabytes, que cresce com a resolução interna. | Texturas generadas por el juego | Parte del límite, en megabytes, que crece con la resolución interna.
+texture_cache_memory_limit_soft | Limite de texturas | Em megabytes. Acima dele, as texturas antigas são apagadas. | Límite de texturas | En megabytes. Por encima, se eliminan las texturas antiguas.
+texture_cache_memory_limit_soft_lifetime | Tempo para apagar texturas | Segundos sem uso até uma textura ser considerada antiga. | Tiempo para eliminar texturas | Segundos sin uso hasta que una textura se considera antigua.
+texture_float16_byte_filter | Filtro de texturas HDR do console | Imita a mistura de cores do Xbox 360 em texturas de 16 bits. | Filtro de texturas HDR de la consola | Imita la mezcla de colores de Xbox 360 en texturas de 16 bits.
+tiled_shared_memory | Memória esparsa | Economiza memória de vídeo. Desligue só para depurar. | Memoria dispersa | Ahorra memoria de vídeo. Desactívalo solo para depurar.
+trace_dump_benchmark | Captura: repetir e medir | Depuração. Quantas vezes repetir a captura. 0 desliga. | Captura: repetir y medir | Depuración. Cuántas veces repetir la captura. 0 lo desactiva.
+trace_dump_capture_frame | Captura: quadro do RenderDoc | Depuração. Captura só este quadro. -1 captura tudo. | Captura: cuadro de RenderDoc | Depuración. Captura solo este cuadro. -1 captura todo.
+trace_dump_edram_frame | Captura: salvar EDRAM | Depuração. Quadro em que a EDRAM é salva. -1 desliga. | Captura: guardar EDRAM | Depuración. Cuadro en que se guarda la EDRAM. -1 lo desactiva.
+trace_dump_from | Captura: primeiro quadro | Depuração. Início do intervalo de imagens. | Captura: primer cuadro | Depuración. Inicio del intervalo de imágenes.
+trace_dump_interval | Captura: intervalo de imagens | Depuração. Salva uma imagem a cada N quadros. 0 salva só a última. | Captura: intervalo de imágenes | Depuración. Guarda una imagen cada N cuadros. 0 guarda solo la última.
+trace_dump_memory_base | Captura: endereço da memória | Depuração. Onde começa a cópia da memória. | Captura: dirección de memoria | Depuración. Dónde empieza la copia de la memoria.
+trace_dump_memory_frame | Captura: salvar memória | Depuração. Quadro em que a memória é salva. -1 desliga. | Captura: guardar memoria | Depuración. Cuadro en que se guarda la memoria. -1 lo desactiva.
+trace_dump_memory_series | Captura: memória em cada imagem | Depuração. Salva a memória junto de cada imagem. | Captura: memoria en cada imagen | Depuración. Guarda la memoria junto a cada imagen.
+trace_dump_memory_size | Captura: tamanho da memória | Depuração. Quantidade de bytes salvos. | Captura: tamaño de memoria | Depuración. Cantidad de bytes guardados.
+trace_dump_path | Captura: pasta de saída | Depuração. Onde salvar os arquivos. | Captura: carpeta de salida | Depuración. Dónde guardar los archivos.
+trace_dump_stop_command | Captura: parar no comando | Depuração. Para o quadro neste comando. -1 roda inteiro. | Captura: parar en el comando | Depuración. Detiene el cuadro en este comando. -1 lo ejecuta entero.
+trace_dump_to | Captura: último quadro | Depuração. Fim do intervalo. 0 não tem limite. | Captura: último cuadro | Depuración. Fin del intervalo. 0 no tiene límite.
+trace_dump_trace_frame | Captura: recortar quadro | Depuração. Salva uma captura só deste quadro. -1 desliga. | Captura: recortar cuadro | Depuración. Guarda una captura solo de este cuadro. -1 lo desactiva.
+trace_gpu_frames | Quadros da GPU a capturar | Depuração. Números separados por vírgula. | Cuadros de la GPU a capturar | Depuración. Números separados por comas.
+trace_gpu_prefix | Pasta das capturas da GPU | Depuração. Início do nome dos arquivos. | Carpeta de capturas de la GPU | Depuración. Inicio del nombre de los archivos.
+trace_gpu_stream | Capturar todos os comandos da GPU | Depuração. Gera arquivos muito grandes. | Capturar todos los comandos de la GPU | Depuración. Genera archivos muy grandes.
+allow_game_relative_writes | Gravar na pasta do jogo | Só para desenvolvedores. | Escribir en la carpeta del juego | Solo para desarrolladores.
+allow_plugins | Permitir plugins | Experimental. Carrega mods da pasta plugins do jogo. | Permitir plugins | Experimental. Carga mods de la carpeta plugins del juego.
+apply_patches | Aplicar patches | Aplica os patches ativos do jogo, se combinarem com a versão. | Aplicar parches | Aplica los parches activos del juego, si coinciden con la versión.
+dump_xex | Salvar executável do jogo | Depuração. Salva o XEX principal ao abrir. | Guardar ejecutable del juego | Depuración. Guarda el XEX principal al abrir.
+launch_module | Executável a abrir | Deixe vazio para usar o padrão do jogo. | Ejecutable a abrir | Déjalo vacío para usar el predeterminado del juego.
+priority_class | Prioridade no Windows | 0 normal, 1 acima do normal, 2 alta. | Prioridad en Windows | 0 normal, 1 por encima de lo normal, 2 alta.
+time_scalar | Velocidade do tempo | 1 é normal, 2 é o dobro e 0,5 é a metade. | Velocidad del tiempo | 1 es normal, 2 es el doble y 0,5 es la mitad.
+xefu_launcher | Inicializador do Xbox original | Arquivo usado para abrir jogos do primeiro Xbox. | Iniciador de la Xbox original | Archivo usado para abrir juegos de la primera Xbox.
+left_stick_deadzone_percentage | Zona morta do analógico esquerdo | De 0,0 a 1,0. Aumente se o personagem andar sozinho. | Zona muerta del stick izquierdo | De 0,0 a 1,0. Auméntala si el personaje se mueve solo.
+right_stick_deadzone_percentage | Zona morta do analógico direito | De 0,0 a 1,0. Aumente se a câmera girar sozinha. | Zona muerta del stick derecho | De 0,0 a 1,0. Auméntala si la cámara gira sola.
+vibration | Vibração | Liga a vibração do controle. | Vibración | Activa la vibración del control.
+apply_title_update | Aplicar atualizações de jogos | Usa as atualizações (TU) instaladas. | Aplicar actualizaciones de juegos | Usa las actualizaciones (TU) instaladas.
+cl | Argumentos do jogo | Linha de comando extra enviada ao jogo. | Argumentos del juego | Línea de comandos extra enviada al juego.
+console_type | Tipo de console | -1 loja, 0 desenvolvimento, 1 testes. | Tipo de consola | -1 comercial, 0 desarrollo, 1 pruebas.
+default_achievements_backend | Onde salvar conquistas | GPD é o formato do próprio console. | Dónde guardar los logros | GPD es el formato de la propia consola.
+dump_module_images | Salvar módulos do jogo | Depuração. Salva cada módulo carregado. | Guardar módulos del juego | Depuración. Guarda cada módulo cargado.
+guest_scheduler_quantum_us | Fatia de tempo das threads | Em microssegundos. Menor divide melhor, mas troca mais vezes. | Intervalo de tiempo de los hilos | En microsegundos. Menor reparte mejor, pero cambia más veces.
+guest_scheduler_spin_quanta | Liberar threads presas | Ajuste para jogos que travam esperando outra thread. Normalmente desligado. | Liberar hilos atascados | Ajuste para juegos que se bloquean esperando otro hilo. Normalmente desactivado.
+guest_scheduler_stats | Registrar threads | Depuração. Grava estatísticas a cada segundo. | Registrar hilos | Depuración. Guarda estadísticas cada segundo.
+in_process_title_relaunch | Trocar de jogo sem reiniciar | Abre o próximo executável do jogo no mesmo processo. | Cambiar de juego sin reiniciar | Abre el siguiente ejecutable del juego en el mismo proceso.
+kernel_build_version | Versão do sistema do console | Versão informada aos jogos. | Versión del sistema de la consola | Versión que se informa a los juegos.
+kernel_cert_monitor | Monitor de certificação | Depuração. Recurso dos consoles de desenvolvimento. | Monitor de certificación | Depuración. Función de las consolas de desarrollo.
+kernel_debug_monitor | Monitor de depuração | Depuração. Recurso dos consoles de desenvolvimento. | Monitor de depuración | Depuración. Función de las consolas de desarrollo.
+kernel_display_gamma_power | Valor da gama | Usado quando o tipo de gama é 3. | Valor de gamma | Se usa cuando el tipo de gamma es 3.
+kernel_display_gamma_type | Tipo de gama | 0 linear, 1 TV de tubo, 2 HDTV, 3 valor manual. | Tipo de gamma | 0 lineal, 1 TV de tubo, 2 HDTV, 3 valor manual.
+kernel_pix | Ativar PIX | Depuração. Recurso dos consoles de desenvolvimento. | Activar PIX | Depuración. Función de las consolas de desarrollo.
+staging_mode | Modo de prévia | Depuração. Mostra informações extras no painel do console. | Modo de vista previa | Depuración. Muestra información extra en el panel de la consola.
+disassemble_pm4 | Registrar comandos da GPU | Só funciona em versões de depuração. | Registrar comandos de la GPU | Solo funciona en versiones de depuración.
+flush_log | Gravar o log na hora | Útil quando o jogo fecha sozinho. Um pouco mais lento. | Escribir el registro al momento | Útil cuando el juego se cierra solo. Un poco más lento.
+log_guest_driven_gpu_register_written_values | Registrar escritas na GPU | Depuração. Grava cada valor enviado pelo jogo. | Registrar escrituras en la GPU | Depuración. Guarda cada valor enviado por el juego.
+log_high_frequency_kernel_calls | Registrar chamadas frequentes | Depuração. O log cresce muito rápido. | Registrar llamadas frecuentes | Depuración. El registro crece muy rápido.
+log_level | Nível do log | 0 erros, 1 avisos, 2 informações, 3 depuração. | Nivel del registro | 0 errores, 1 avisos, 2 información, 3 depuración.
+log_mask | Categorias fora do log | Some os valores: 1 sistema, 2 áudio, 4 processador, 8 vídeo. | Categorías fuera del registro | Suma los valores: 1 sistema, 2 audio, 4 procesador, 8 vídeo.
+log_ringbuffer_kickoff_initiator_bts | Registrar origem dos comandos | Só funciona em versões de depuração. | Registrar origen de los comandos | Solo funciona en versiones de depuración.
+log_string_format_kernel_calls | Registrar formatação de textos | Depuração. Grava o uso de funções como sprintf. | Registrar formato de textos | Depuración. Guarda el uso de funciones como sprintf.
+protect_on_release | Proteger memória liberada | Depuração. Detecta jogos que usam memória já liberada. | Proteger memoria liberada | Depuración. Detecta juegos que usan memoria ya liberada.
+protect_zero | Proteger página zero | Detecta acessos inválidos. Desligue se um jogo depender deles. | Proteger la página cero | Detecta accesos no válidos. Desactívalo si un juego depende de ellos.
+scribble_heap | Preencher memória nova | Depuração. Preenche a memória com um valor escolhido ou aleatório. | Rellenar memoria nueva | Depuración. Rellena la memoria con un valor elegido o aleatorio.
+scribble_heap_value | Valor da memória nova | 0 é aleatório. De 1 a 255. | Valor de la memoria nueva | 0 es aleatorio. De 1 a 255.
+writable_executable_memory | Memória com escrita e execução | Teste de compatibilidade com outros sistemas. | Memoria con escritura y ejecución | Prueba de compatibilidad con otros sistemas.
+logged_profile_slot_0_xuid | Perfil do jogador 1 | Use Gerenciar perfis para trocar. | Perfil del jugador 1 | Usa Gestionar perfiles para cambiarlo.
+logged_profile_slot_1_xuid | Perfil do jogador 2 | Use Gerenciar perfis para trocar. | Perfil del jugador 2 | Usa Gestionar perfiles para cambiarlo.
+logged_profile_slot_2_xuid | Perfil do jogador 3 | Use Gerenciar perfis para trocar. | Perfil del jugador 3 | Usa Gestionar perfiles para cambiarlo.
+logged_profile_slot_3_xuid | Perfil do jogador 4 | Use Gerenciar perfis para trocar. | Perfil del jugador 4 | Usa Gestionar perfiles para cambiarlo.
+force_mount_devkit | Montar unidade de desenvolvimento | Só para programas de desenvolvimento. | Montar unidad de desarrollo | Solo para programas de desarrollo.
+mount_cache | Montar cache do console | Muitos jogos precisam da partição de cache. | Montar caché de la consola | Muchos juegos necesitan la partición de caché.
+storage_request_timing | Velocidade de leitura do console | Ligado, lê tão devagar quanto o console. Desligado, lê na velocidade do computador. | Velocidad de lectura de la consola | Activado, lee tan lento como la consola. Desactivado, lee a la velocidad del equipo.
+storage_root | Pasta de dados | O Fliperama controla a pasta de saves. | Carpeta de datos | Fliperama gestiona la carpeta de guardados.
+xefu_path | Pasta do emulador de Xbox original | Pasta com os arquivos XeFu do console. | Carpeta del emulador de Xbox original | Carpeta con los archivos XeFu de la consola.
+achievement_notification_position_by_game | Posição escolhida pelo jogo | Vale só para a janela do Xenia. O Fliperama mostra as conquistas embaixo, no centro. | Posición elegida por el juego | Solo para la ventana de Xenia. Fliperama muestra los logros abajo, en el centro.
+achievement_sound_path | Som das conquistas | Vale só para a janela do Xenia. | Sonido de los logros | Solo para la ventana de Xenia.
+custom_font_path | Fonte do Xenia | Vale só para a janela do Xenia. | Fuente de Xenia | Solo para la ventana de Xenia.
+font_size | Tamanho da fonte do Xenia | Vale só para a janela do Xenia. | Tamaño de la fuente de Xenia | Solo para la ventana de Xenia.
+profiler_dpi_scaling | Escala do medidor | Vale só para a janela do Xenia. | Escala del medidor | Solo para la ventana de Xenia.
+profiler_dump_html | Medições em HTML | Depuração. Pode gerar centenas de megabytes. | Mediciones en HTML | Depuración. Puede generar cientos de megabytes.
+show_achievement_notification | Mostrar conquistas | Avisa na tela quando você desbloqueia uma conquista. | Mostrar logros | Avisa en pantalla cuando desbloqueas un logro.
+show_profiler | Mostrar medidor | Vale só para a janela do Xenia. | Mostrar medidor | Solo para la ventana de Xenia.
+storage_selection_dialog | Perguntar onde salvar | O Fliperama usa sempre o disco rígido do console. | Preguntar dónde guardar | Fliperama usa siempre el disco duro de la consola.
+avpack | Cabo de vídeo | Tipo de cabo informado ao jogo. 8 é HDMI. | Cable de vídeo | Tipo de cable que se informa al juego. 8 es HDMI.
+color_correction | Correção de cor | Aplica à imagem um arquivo de cores .cube. | Corrección de color | Aplica a la imagen un archivo de color .cube.
+color_correction_lut | Arquivo de cores (.cube) | Caminho do arquivo. Um nome simples é procurado na pasta do jogo e depois na pasta de dados do Xbox 360. | Archivo de color (.cube) | Ruta del archivo. Un nombre simple se busca en la carpeta del juego y después en la carpeta de datos de Xbox 360.
+color_correction_strength | Força da correção de cor | De 0 (imagem original) a 1 (correção completa). | Intensidad de la corrección de color | De 0 (imagen original) a 1 (corrección completa).
+enable_3d_mode | Modo 3D | Liga o 3D estereoscópico nos jogos que têm suporte. | Modo 3D | Activa el 3D estereoscópico en los juegos compatibles.
+interlaced | Vídeo entrelaçado | Informa ao jogo uma TV entrelaçada. | Vídeo entrelazado | Indica al juego un televisor entrelazado.
+internal_display_resolution_x | Largura personalizada | De 1 a 1920. Exige a resolução do console em modo personalizado. | Ancho personalizado | De 1 a 1920. Requiere la resolución de la consola en modo personalizado.
+internal_display_resolution_y | Altura personalizada | De 1 a 1080. Exige a resolução do console em modo personalizado. | Altura personalizada | De 1 a 1080. Requiere la resolución de la consola en modo personalizado.
+headset_microphone | Microfone do bate-papo | Nome do dispositivo de gravação. Vazio desliga. | Micrófono del chat | Nombre del dispositivo de grabación. Vacío lo desactiva.
+headset_output | Saída do bate-papo | Nome do dispositivo de som do fone. Vazio desliga. | Salida del chat | Nombre del dispositivo de sonido de los auriculares. Vacío lo desactiva.
+headset_volume | Volume do bate-papo | De 0 (mudo) a 100 (máximo). | Volumen del chat | De 0 (silencio) a 100 (máximo).
+vulkan_allow_present_mode_fifo_relaxed | VSync relaxado | Vale só para a janela do Xenia. Sem efeito no Fliperama. | VSync relajado | Solo para la ventana de Xenia. Sin efecto en Fliperama.
+vulkan_allow_present_mode_immediate | Apresentação imediata | Vale só para a janela do Xenia. Sem efeito no Fliperama. | Presentación inmediata | Solo para la ventana de Xenia. Sin efecto en Fliperama.
+vulkan_allow_present_mode_mailbox | Apresentação mailbox | Vale só para a janela do Xenia. Sem efeito no Fliperama. | Presentación mailbox | Solo para la ventana de Xenia. Sin efecto en Fliperama.
+vulkan_depth_bias_force_unorm | Deslocamento de profundidade constante | Evita que marcas coladas em superfícies pisquem. | Desplazamiento de profundidad constante | Evita que parpadeen las marcas pegadas a superficies.
+vulkan_device | Placa de vídeo | Número da placa de vídeo. -1 escolhe sozinho. | Tarjeta gráfica | Número de la tarjeta gráfica. -1 la elige automáticamente.
+vulkan_dynamic_rendering | Renderização dinâmica | Pode melhorar ou piorar o desempenho, conforme o driver. | Renderizado dinámico | Puede mejorar o empeorar el rendimiento, según el controlador.
+vulkan_install_missing_loader | Oferecer instalação do Vulkan | Quando o Vulkan não está instalado no Windows. | Ofrecer instalación de Vulkan | Cuando Vulkan no está instalado en Windows.
+vulkan_log_debug_messages | Mensagens do Vulkan no log | Depuração. Grava os avisos do Vulkan no log do Xenia. | Mensajes de Vulkan en el registro | Depuración. Guarda los avisos de Vulkan en el registro de Xenia.
+vulkan_pipeline_creation_threads | Threads para shaders | -1 calcula sozinho e 0 usa uma só. | Hilos para shaders | -1 lo calcula automáticamente y 0 usa uno solo.
+vulkan_precise_interpolation | Interpolação precisa | Só para NVIDIA. Corrige ruído em jogos como Perfect Dark e Tenchu Z. | Interpolación precisa | Solo para NVIDIA. Corrige ruido en juegos como Perfect Dark y Tenchu Z.
+vulkan_rebar | Usar Resizable BAR | Pode ajudar ou atrapalhar, conforme a placa de vídeo. | Usar Resizable BAR | Puede ayudar o perjudicar, según la tarjeta gráfica.
+vulkan_sparse_shared_memory | Memória esparsa no Vulkan | Economiza memória de vídeo. Desligue só para depurar. | Memoria dispersa en Vulkan | Ahorra memoria de vídeo. Desactívalo solo para depurar.
+vulkan_validation | Validação do Vulkan | Depuração. De 0 a 3. Deixa o jogo muito lento. | Validación de Vulkan | Depuración. De 0 a 3. Hace que el juego vaya muy lento.
+update_vc_runtime | Oferecer o Visual C++ | Quando o componente da Microsoft falta ou está antigo. | Ofrecer Visual C++ | Cuando el componente de Microsoft falta o está desactualizado.
+align_all_basic_blocks | Alinhar blocos de código | Potência de 2. Pode acelerar laços e usa mais cache. | Alinear bloques de código | Potencia de 2. Puede acelerar bucles y usa más caché.
+delay_via_maybeyield | Ceder tempo nas esperas | Pode distribuir melhor as threads do jogo. | Ceder tiempo en las esperas | Puede repartir mejor los hilos del juego.
+enable_host_guest_stack_synchronization | Sincronizar pilhas | Evita fechamentos em jogos que usam setjmp. Custa um pouco de desempenho. | Sincronizar pilas | Evita cierres en juegos que usan setjmp. Cuesta algo de rendimiento.
+enable_incorrect_roundingmode_behavior | Arredondamento impreciso | Mais rápido, mas pode errar contas vetoriais. | Redondeo impreciso | Más rápido, pero puede fallar en cálculos vectoriales.
+enable_rmw_context_merging | Juntar leitura e escrita | Gera um código um pouco menor. | Unir lectura y escritura | Genera un código un poco menor.
+instrument_call_times | Medir tempo das funções | Depuração. Deixa o jogo mais lento. | Medir tiempo de las funciones | Depuración. Hace más lento el juego.
+max_stackpoints | Máximo de pontos da pilha | Limite usado pela sincronização de pilhas. | Máximo de puntos de la pila | Límite usado por la sincronización de pilas.
+x64_extension_mask | Recursos do processador | Escolhe quais instruções modernas podem ser usadas. -1 usa todas. | Funciones del procesador | Elige qué instrucciones modernas se pueden usar. -1 usa todas.
+xop_arithmetic_right_shifts | XOP: deslocamento aritmético | Só para processadores AMD antigos. | XOP: desplazamiento aritmético | Solo para procesadores AMD antiguos.
+xop_compares | XOP: comparações | Só para processadores AMD antigos. | XOP: comparaciones | Solo para procesadores AMD antiguos.
+xop_left_shifts | XOP: deslocamento à esquerda | Só para processadores AMD antigos. | XOP: desplazamiento a la izquierda | Solo para procesadores AMD antiguos.
+xop_right_shifts | XOP: deslocamento à direita | Só para processadores AMD antigos. | XOP: desplazamiento a la derecha | Solo para procesadores AMD antiguos.
+xop_rotates | XOP: rotações | Só para processadores AMD antigos. | XOP: rotaciones | Solo para procesadores AMD antiguos.
+@APU | Áudio | | Audio |
+@CPU | Processador | | Procesador |
+@Config | Configuração | | Configuración |
+@Console | Console | | Consola |
+@Content | Conteúdo | | Contenido |
+@Display | Tela | | Pantalla |
+@Fliperama | Fliperama | | Fliperama |
+@GPU | Vídeo avançado | | Vídeo avanzado |
+@GPU.Debug | Depuração de vídeo | | Depuración de vídeo |
+@General | Geral | | General |
+@HID | Controles | | Controles |
+@Kernel | Sistema do console | | Sistema de la consola |
+@Logging | Registro (log) | | Registro |
+@Memory | Memória | | Memoria |
+@Profiles | Perfis | | Perfiles |
+@Storage | Armazenamento | | Almacenamiento |
+@UI | Interface | | Interfaz |
+@Video | Saída de vídeo | | Salida de vídeo |
+@Voice Chat | Bate-papo por voz | | Chat de voz |
+@Vulkan | Vulkan | | Vulkan |
+@Win32 | Windows | | Windows |
+@x64 | Tradução do processador | | Traducción del procesador |

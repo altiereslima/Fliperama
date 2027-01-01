@@ -193,7 +193,7 @@ impl Layout<'_> {
     }
 
     pub fn name(&self, i: usize) -> &str {
-        self.buttons[i].1
+        tr(self.buttons[i].1)
     }
 
     pub fn func(&self, i: usize) -> u8 {
@@ -389,7 +389,6 @@ pub fn phys_long(i: usize, ps: bool) -> String {
 }
 
 const STICK_ARROWS: [&str; 4] = ["↑", "↓", "←", "→"];
-const STICK_WORDS: [&str; 4] = ["cima", "baixo", "a esquerda", "a direita"];
 
 fn stick_short(axis: usize) -> String {
     let prefix = if axis < 4 { "LS" } else { "RS" };
@@ -397,8 +396,16 @@ fn stick_short(axis: usize) -> String {
 }
 
 pub fn stick_long(axis: usize) -> String {
-    let side = if axis < 4 { "esquerdo" } else { "direito" };
-    format!("analógico {side} para {}", STICK_WORDS[axis % 4])
+    tr(match axis % 8 {
+        0 => "analógico esquerdo para cima",
+        1 => "analógico esquerdo para baixo",
+        2 => "analógico esquerdo para a esquerda",
+        3 => "analógico esquerdo para a direita",
+        4 => "analógico direito para cima",
+        5 => "analógico direito para baixo",
+        6 => "analógico direito para a esquerda",
+        _ => "analógico direito para a direita",
+    }).into()
 }
 
 fn default_stick_direction(func: u8, sticks: &StickRemap) -> Option<usize> {
@@ -429,6 +436,6 @@ fn tag_long(func: u8, remap: &Remap, sticks: &StickRemap, ps: bool) -> String {
         };
         default_stick_direction(func, sticks).map_or_else(|| unassigned.into(), stick_long)
     } else {
-        owners.join(" ou ")
+        owners.join(tr(" ou "))
     }
 }

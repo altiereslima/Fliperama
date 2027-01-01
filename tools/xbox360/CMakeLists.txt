@@ -29,7 +29,7 @@ get_filename_component(XENIA_BUILD_DIR "${XENIA_LR_EXE}/../../.." ABSOLUTE)
 if(EXISTS "${XENIA_BUILD_DIR}/version.h")
   file(STRINGS "${XENIA_BUILD_DIR}/version.h" VERSION_LINE REGEX "^#define XE_BUILD_COMMIT_SHORT ")
   if(VERSION_LINE MATCHES [=["([a-f0-9]+)"]=])
-    target_compile_definitions(xbox360_libretro PRIVATE CORE_VERSION="edge-${CMAKE_MATCH_1}-lr1")
+    target_compile_definitions(xbox360_libretro PRIVATE CORE_VERSION="edge-${CMAKE_MATCH_1}-lr2")
   endif()
 endif()
 

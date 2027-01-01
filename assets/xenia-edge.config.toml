@@ -261,6 +261,7 @@ guest_display_refresh_cap = true                  	# Control guest vblank timing
 
 memexport_await_pixel_exports = true              	# Wait for memory export from pixel shaders to reach guest RAM at a fence, an interrupt or a coherency request for its range. Games read this output on the CPU right after. When off, Vulkan holds the fence or interrupt back until the output lands instead, if it reaches guest RAM in place (see enable_host_buffer). Needs memexport_enable.
 memexport_await_vertex_exports = false            	# Same as memexport_await_pixel_exports, for vertex shaders. Their output usually only feeds later draws. Games following each export with a fence or coherency request would stall after every one. Needs memexport_enable.
+memexport_barriers_on_guest_sync_only = true      	# Between consecutive draws with memory export writing the same memory, insert a barrier only if the guest has submitted a command that may synchronize memory accesses between them (anything other than constant updates and draws). Disable if particle or other GPU-computed effects look wrong.
 memexport_enable = true                           	# Make memory export output visible to the CPU. Needed by games that read exported data on the CPU. Disabling it keeps the output in device-local memory, which is faster for the draws that consume it on the GPU. The output reaches guest RAM in place where the host buffer is available (see enable_host_buffer), and through a staging copy otherwise.
 merge_tiled_frames = false                        	# Experimental Vulkan optimization (Edge PR 412). Draw repeated strips once. May require more VRAM or cause rendering errors.
 native_stencil_value_output = true                	# Use pixel shader stencil reference output where available for purposes like copying between render targets. Can be disabled for scalability testing, in this case, much more expensive drawing of 8 quads will be done.
@@ -492,6 +493,9 @@ avpack = 8                                        	# Video modes
                                                   	#  7 = TV PAL-60
                                                   	#  8 = HDMI (default)
 
+color_correction = false                          	# Apply a 3D LUT color correction to the picture.
+color_correction_lut = ""                         	# Path to the .cube 3D LUT file of the color correction. A relative path is looked for in the folder of the game's files, then in the storage root.
+color_correction_strength = 1                     	# Blend between the original and the color-corrected picture, from 0 to 1.
 enable_3d_mode = false                            	# Enables usage of stereoscopic mode in titles.
 interlaced = false                                	# Toggles interlaced mode.
 internal_display_resolution_x = 1280              	# Custom width. See internal_display_resolution. Range 1-1920.

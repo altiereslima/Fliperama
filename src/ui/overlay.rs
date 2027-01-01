@@ -538,7 +538,7 @@ impl Overlay {
                         p.text(rr.center(), Align2::CENTER_CENTER, localized("Slot {}\nvazio", &[&(i + 1)]), regular(m.px(24.0)), MUTED);
                     }
                 }
-                hints(p, m, &[("A", if self.page == Page::Save { tr("Salvar aqui") } else { "Carregar" }), ("B", tr("Voltar"))]);
+                hints(p, m, &[("A", if self.page == Page::Save { tr("Salvar aqui") } else { tr("Carregar") }), ("B", tr("Voltar"))]);
             }
             Page::Controls => {
                 let ps = input.playstation_style();

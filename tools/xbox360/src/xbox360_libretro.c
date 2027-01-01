@@ -29,7 +29,7 @@
 
 #define CORE_NAME "Xbox 360 (Xenia Edge)"
 #ifndef CORE_VERSION
-#define CORE_VERSION "edge-lr1"
+#define CORE_VERSION "edge-lr2"
 #endif
 
 /* XINPUT_GAMEPAD_* */
@@ -135,6 +135,33 @@ static const struct retro_input_descriptor k_desc_pt[] = {
     { 0, 0, 0, 0, NULL },
 };
 
+static const struct retro_input_descriptor k_desc_es[] = {
+#define PORT_DESC(p) \
+    { p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B, "A" }, \
+    { p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A, "B" }, \
+    { p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y, "X" }, \
+    { p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X, "Y" }, \
+    { p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L, "LB" }, \
+    { p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R, "RB" }, \
+    { p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2, "LT (gatillo izquierdo)" }, \
+    { p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2, "RT (gatillo derecho)" }, \
+    { p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3, "Pulsar stick izquierdo" }, \
+    { p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3, "Pulsar stick derecho" }, \
+    { p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT, "Back" }, \
+    { p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Start" }, \
+    { p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP, "Cruceta arriba" }, \
+    { p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN, "Cruceta abajo" }, \
+    { p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT, "Cruceta izquierda" }, \
+    { p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Cruceta derecha" }, \
+    { p, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Stick izquierdo X" }, \
+    { p, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Stick izquierdo Y" }, \
+    { p, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X, "Stick derecho X" }, \
+    { p, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y, "Stick derecho Y" },
+    PORT_DESC(0) PORT_DESC(1) PORT_DESC(2) PORT_DESC(3)
+#undef PORT_DESC
+    { 0, 0, 0, 0, NULL },
+};
+
 static const struct retro_input_descriptor k_desc_en[] = {
 #define PORT_DESC(p)                                                                                              \
     { p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B, "A" },                                                  \
@@ -161,6 +188,12 @@ static const struct retro_input_descriptor k_desc_en[] = {
 #undef PORT_DESC
     { 0, 0, 0, 0, NULL },
 };
+
+static bool frontend_spanish(void)
+{
+    unsigned lang = RETRO_LANGUAGE_ENGLISH;
+    return env_cb && env_cb(RETRO_ENVIRONMENT_GET_LANGUAGE, &lang) && lang == RETRO_LANGUAGE_SPANISH;
+}
 
 static bool frontend_portuguese(void)
 {
@@ -320,6 +353,51 @@ RETRO_API bool fliperama_xbox360_shader_busy(void)
     /* Bridge short gaps between pipeline batches without flashing. */
     const uint64_t last = g.sh->shader_last_activity_ms;
     return last && GetTickCount64() - last < 450;
+}
+
+/* What the title's player earned: the next one the front end hasn't taken
+ * (Fliperama shows it itself), false if none. A front end that never asks
+ * gets a message instead (retro_run). */
+typedef struct FliperamaAchievement {
+    uint32_t gamerscore, award, icon_bytes;
+    char name[256], text[512];
+    uint8_t icon[65536];
+} FliperamaAchievement;
+
+static bool g_ach_asked;
+static int64_t g_ach_seen;
+
+static bool next_achievement(FliperamaAchievement *out)
+{
+    if (!g.sh) {
+        return false;
+    }
+    const int64_t n = g.sh->ach_seq;
+    if (g_ach_seen > n) {
+        g_ach_seen = 0;
+    }
+    if (n - g_ach_seen > (int64_t)LR_ACH) {
+        g_ach_seen = n - (int64_t)LR_ACH;
+    }
+    if (g_ach_seen >= n) {
+        return false;
+    }
+    MemoryBarrier();
+    const LrAchievement *a = &g.sh->ach[g_ach_seen++ % LR_ACH];
+    out->gamerscore = a->gamerscore;
+    out->award = a->award;
+    out->icon_bytes = a->icon_bytes <= sizeof(out->icon) ? a->icon_bytes : 0;
+    memcpy(out->name, a->name, sizeof(out->name));
+    memcpy(out->text, a->text, sizeof(out->text));
+    out->name[sizeof(out->name) - 1] = out->text[sizeof(out->text) - 1] = 0;
+    memcpy(out->icon, a->icon, out->icon_bytes);
+    return true;
+}
+
+RETRO_API bool fliperama_xbox360_next_achievement(FliperamaAchievement *out)
+{
+    g_ach_asked = true;
+    return out && next_achievement(out);
 }
 
 RETRO_API void fliperama_xbox360_set_paused(bool paused)
@@ -763,6 +841,18 @@ RETRO_API void retro_run(void)
         return;
     }
     g.sh->heartbeat_ms = (int64_t)GetTickCount64();
+    if (!g_ach_asked) {
+        static FliperamaAchievement a;
+        while (next_achievement(&a)) {
+            char msg[400];
+            if (a.award) {
+                snprintf(msg, sizeof(msg), "%s", a.name);
+            } else {
+                snprintf(msg, sizeof(msg), "%uG - %s", a.gamerscore, a.name);
+            }
+            notify(msg, 300);
+        }
+    }
     read_pads();
     follow_run();
     if (!g.ended && g.sh->state == LR_STOPPED && g.sh->error[0] && !g.told_error) {
@@ -823,7 +913,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
         return false;
     }
     env_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS,
-           (void *)(frontend_portuguese() ? k_desc_pt : k_desc_en));
+           (void *)(frontend_portuguese() ? k_desc_pt : frontend_spanish() ? k_desc_es : k_desc_en));
     bool dupe = false;
     g.can_dupe = env_cb(RETRO_ENVIRONMENT_GET_CAN_DUPE, &dupe) && dupe;
 

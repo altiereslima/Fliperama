@@ -267,7 +267,7 @@ impl VulkanHw {
             INSTANCE_FOR_WRAPPER = Some(instance.clone());
             // GPU: prefere dedicada
             let gpus = instance.enumerate_physical_devices()?;
-            let mut gpu = *gpus.first().ok_or_else(|| anyhow::anyhow!("nenhuma GPU Vulkan"))?;
+            let mut gpu = *gpus.first().ok_or_else(|| anyhow::anyhow!(crate::i18n::tr("nenhuma GPU Vulkan").to_owned()))?;
             for g in &gpus {
                 if instance.get_physical_device_properties(*g).device_type == vk::PhysicalDeviceType::DISCRETE_GPU {
                     gpu = *g;

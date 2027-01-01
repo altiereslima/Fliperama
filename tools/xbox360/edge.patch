@@ -99,7 +99,7 @@ index 6c1b5f6c4..b278cb5a9 100644
        }
      }
 diff --git a/src/xenia/gpu/command_processor.cc b/src/xenia/gpu/command_processor.cc
-index b737ec1fb..42f987a0a 100644
+index b737ec1fb..d5f49ff2b 100644
 --- a/src/xenia/gpu/command_processor.cc
 +++ b/src/xenia/gpu/command_processor.cc
 @@ -202,6 +202,7 @@ CommandProcessor::CommandProcessor(GraphicsSystem* graphics_system,
@@ -110,8 +110,87 @@ index b737ec1fb..42f987a0a 100644
        worker_running_(true),
        write_ptr_index_event_(xe::threading::Event::CreateAutoResetEvent(false)),
        write_ptr_index_(0),
+@@ -572,7 +573,11 @@ void CommandProcessor::WorkerThreadMain() {
+       // We've run out of commands to execute.
+       // We spin here waiting for new ones, as the overhead of waiting on our
+       // event is too high.
+-      PrepareForWait();
++      // The ring may be empty just because the guest hasn't written the next
++      // commands yet. Only submit the GPU work for an awaited strict occlusion
++      // query result without blocking, and poll it while spinning, so commands
++      // written meanwhile are processed while the host GPU executes it.
++      PrepareForWait(false);
+       uint32_t loop_count = 0;
+       do {
+         // If we spin around too much, revert to a "low-power" state.
+@@ -586,6 +591,9 @@ void CommandProcessor::WorkerThreadMain() {
+             PrepareForWait();
+           }
+         } else {
++          if (zpd_mode_ == ZPDMode::kStrict && zpd_awaited_report_count_) {
++            PrepareZPDForWait(false);
++          }
+           xe::threading::MaybeYield();
+         }
+         loop_count++;
+@@ -862,6 +870,9 @@ void CommandProcessor::PerformHeldSignals(size_t await_count) {
+ 
+ void CommandProcessor::HandleSpecialRegisterWrite(uint32_t index,
+                                                   uint32_t value) {
++  // Scratch register writebacks and coherency requests may be used for
++  // synchronization.
++  ++guest_sync_point_count_;
+   RegisterFile& regs = *register_file_;
+   // Scratch register writeback.
+   if (index >= XE_GPU_REG_SCRATCH_REG0 && index <= XE_GPU_REG_SCRATCH_REG7) {
+@@ -1171,10 +1182,10 @@ void CommandProcessor::MakeCoherent() {
+   regs_volatile[XE_GPU_REG_COHER_STATUS_HOST] = 0;
+ }
+ 
+-void CommandProcessor::PrepareForWait() {
++void CommandProcessor::PrepareForWait(bool block_on_zpd) {
+   trace_writer_.Flush();
+   if (zpd_mode_ == ZPDMode::kStrict && zpd_awaited_report_count_) {
+-    PrepareZPDForWait();
++    PrepareZPDForWait(block_on_zpd);
+   }
+   if (viz_pending_resolves_) {
+     PollCompletedSubmission();
+@@ -1657,7 +1668,20 @@ CommandProcessor::ZPDReport* CommandProcessor::FindZPDReport(
+   return nullptr;
+ }
+ 
+-void CommandProcessor::PrepareZPDForWait() {
++void CommandProcessor::UpdateZPDModeIfChanged() {
++  // The per-game config is loaded after the context has been set up.
++  const ZPDMode mode = ParseZPDMode();
++  if (mode == zpd_mode_ || !zpd_reports_.empty() ||
++      zpd_current_report_.pending_segments || active_segment_.segment_active) {
++    return;
++  }
++  XELOGI("Occlusion query mode changed to \"{}\"", cvars::occlusion_query);
++  cached_zpd_mode_ = mode;
++  zpd_mode_ = mode;
++  fast_zpd_report_cached_deltas_.clear();
++}
++
++void CommandProcessor::PrepareZPDForWait(bool blocking) {
+   ReportHandle awaited_handle = kInvalidReportHandle;
+   for (const ZPDReport& report : zpd_reports_) {
+     if (report.awaited) {
+@@ -1681,6 +1705,10 @@ void CommandProcessor::PrepareZPDForWait() {
+   if (!wait_report || !wait_report->pending_segments) {
+     return;
+   }
++  if (!blocking) {
++    SubmitForQueryResolve(wait_report->last_segment_end_submission);
++    return;
++  }
+   // Only a GPU wait on an empty ring can hold back commands the guest writes
+   // during it. Waits from WAIT_REG_MEM are mid-buffer and excluded.
+   const uint32_t write_ptr_index = write_ptr_index_.load();
 diff --git a/src/xenia/gpu/command_processor.h b/src/xenia/gpu/command_processor.h
-index 3fa84fa81..f089600b3 100644
+index 3fa84fa81..068001af5 100644
 --- a/src/xenia/gpu/command_processor.h
 +++ b/src/xenia/gpu/command_processor.h
 @@ -28,6 +28,7 @@
@@ -131,7 +210,51 @@ index 3fa84fa81..f089600b3 100644
   public:
    using ReportHandle = uint32_t;
    static constexpr ReportHandle kInvalidReportHandle = 0;
-@@ -795,6 +798,7 @@ class CommandProcessor {
+@@ -395,7 +398,9 @@ class CommandProcessor {
+   virtual void OnGammaRampPWLValueWritten() {}
+ 
+   virtual void MakeCoherent();
+-  virtual void PrepareForWait();
++  // With block_on_zpd false, strict occlusion query results the guest may be
++  // waiting for are only submitted to the host GPU, not awaited.
++  virtual void PrepareForWait(bool block_on_zpd = true);
+   virtual void ReturnFromWait();
+ 
+   virtual void PollCompletedSubmission() {}
+@@ -550,6 +555,10 @@ class CommandProcessor {
+                                  uint64_t wait_for_submission) {
+     return false;
+   }
++  // Submits the work up to wait_for_submission to the host GPU if it's still
++  // open and can be submitted without waiting, so its query results can be
++  // polled later without blocking.
++  virtual void SubmitForQueryResolve(uint64_t wait_for_submission) {}
+ 
+   // Queues the current interval at report_address and starts the next one.
+   void QueueZPDReport(uint32_t report_address);
+@@ -578,7 +587,10 @@ class CommandProcessor {
+   // order, so the queue is indexed by the front handle.
+   ZPDReport* FindZPDReport(ReportHandle report_handle);
+   // Handles a strict report the guest is waiting on while the ring is empty.
+-  void PrepareZPDForWait();
++  void PrepareZPDForWait(bool blocking = true);
++  // Applies a change of occlusion_query done after the context was set up (such
++  // as by a per-game config) when no report is in flight.
++  void UpdateZPDModeIfChanged();
+   // Called from PrepareForWait and submission boundaries so retired reports
+   // reach the guest before it loops again. Fast modes give up on a stuck front
+   // report after kFastZPDRetireDeadlineMs.
+@@ -743,6 +755,9 @@ class CommandProcessor {
+   // long, awaiting those.
+   void PerformHeldSignals(size_t await_count);
+ 
++  // Incremented on every guest command that may synchronize GPU memory accesses
++  // (anything other than constant updates and draws).
++  uint64_t guest_sync_point_count_ = 0;
+   ZPDMode zpd_mode_ = ZPDMode::kFast;
+ 
+   ReportHandle zpd_next_report_handle_ = 1;
+@@ -795,6 +810,7 @@ class CommandProcessor {
    bool viz_enabled_ = false;
  
    TraceWriter trace_writer_;
@@ -282,8 +405,39 @@ index 770febcbe..2341a1a71 100644
  
      // Last bits because this affects the pipeline layout - after sorting,
      // only change it as fewer times as possible. Depth buffers have an
+diff --git a/src/xenia/gpu/metal/metal_command_processor.cc b/src/xenia/gpu/metal/metal_command_processor.cc
+index 6abfc3e59..76488a22e 100644
+--- a/src/xenia/gpu/metal/metal_command_processor.cc
++++ b/src/xenia/gpu/metal/metal_command_processor.cc
+@@ -1817,11 +1817,11 @@ bool MetalCommandProcessor::InitializeShaderTranslation() {
+   return true;
+ }
+ 
+-void MetalCommandProcessor::PrepareForWait() {
++void MetalCommandProcessor::PrepareForWait(bool block_on_zpd) {
+   // Runs on every ring-empty stall, so it must not block on the GPU.
+   EndCommandBuffer(CommandBufferKind::kSubmissionWait);
+ 
+-  CommandProcessor::PrepareForWait();
++  CommandProcessor::PrepareForWait(block_on_zpd);
+ }
+ 
+ void MetalCommandProcessor::PollCompletedSubmission() {
+diff --git a/src/xenia/gpu/metal/metal_command_processor.h b/src/xenia/gpu/metal/metal_command_processor.h
+index 701fa1cb1..d1a90e891 100644
+--- a/src/xenia/gpu/metal/metal_command_processor.h
++++ b/src/xenia/gpu/metal/metal_command_processor.h
+@@ -169,7 +169,7 @@ class MetalCommandProcessor : public CommandProcessor,
+   // This ensures Metal command buffers are submitted and completed before
+   // the autorelease pool is drained, preventing hangs from deferred
+   // deallocation.
+-  void PrepareForWait() override;
++  void PrepareForWait(bool block_on_zpd = true) override;
+   void PollCompletedSubmission() override;
+ 
+   // ZPD occlusion query backend overrides. Metal has no query pool object:
 diff --git a/src/xenia/gpu/pm4_command_processor_implement.h b/src/xenia/gpu/pm4_command_processor_implement.h
-index 993114a4c..5b1c497dc 100644
+index 993114a4c..0c87dd73a 100644
 --- a/src/xenia/gpu/pm4_command_processor_implement.h
 +++ b/src/xenia/gpu/pm4_command_processor_implement.h
 @@ -418,7 +418,10 @@ bool COMMAND_PROCESSOR::ExecutePacketType0(uint32_t packet) XE_RESTRICT {
@@ -298,7 +452,7 @@ index 993114a4c..5b1c497dc 100644
        COMMAND_PROCESSOR::WriteRegisterRangeFromRing(&reader_, base_index,
                                                      count);
  
-@@ -488,13 +491,14 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(uint32_t packet) XE_RESTRICT {
+@@ -488,16 +491,24 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(uint32_t packet) XE_RESTRICT {
      // & 1 == predicate - when set, we do bin check to see if we should execute
      // the packet. Only type 3 packets are affected.
      // We also skip predicated swaps, as they are never valid (probably?).
@@ -320,7 +474,17 @@ index 993114a4c..5b1c497dc 100644
      }
  
      bool result = false;
-@@ -620,6 +624,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(uint32_t packet) XE_RESTRICT {
++    if (opcode != PM4_SET_CONSTANT && opcode != PM4_SET_CONSTANT2 &&
++        opcode != PM4_LOAD_ALU_CONSTANT && opcode != PM4_SET_SHADER_CONSTANTS &&
++        opcode != PM4_DRAW_INDX && opcode != PM4_DRAW_INDX_2 &&
++        opcode != PM4_NOP && opcode != PM4_INDIRECT_BUFFER &&
++        opcode != PM4_INDIRECT_BUFFER_PFD) {
++      ++guest_sync_point_count_;
++    }
+     switch (opcode) {
+       case PM4_ME_INIT:
+         result = COMMAND_PROCESSOR::ExecutePacketType3_ME_INIT(packet, count);
+@@ -620,6 +631,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(uint32_t packet) XE_RESTRICT {
                                                 value);
          }
          bin_select_ = (bin_select_ & 0xFFFFFFFF00000000ull) | value;
@@ -328,7 +492,7 @@ index 993114a4c..5b1c497dc 100644
          result = true;
        } break;
        case PM4_SET_BIN_SELECT_HI: {
-@@ -630,6 +635,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(uint32_t packet) XE_RESTRICT {
+@@ -630,6 +642,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(uint32_t packet) XE_RESTRICT {
          }
          bin_select_ = (bin_select_ & 0xFFFFFFFFull) |
                        (static_cast<uint64_t>(value) << 32);
@@ -336,7 +500,7 @@ index 993114a4c..5b1c497dc 100644
          result = true;
        } break;
        case PM4_SET_BIN_MASK: {
-@@ -656,6 +662,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(uint32_t packet) XE_RESTRICT {
+@@ -656,6 +669,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(uint32_t packet) XE_RESTRICT {
                                                 uint32_t(val_lo));
          }
          bin_select_ = (val_hi << 32) | val_lo;
@@ -344,7 +508,16 @@ index 993114a4c..5b1c497dc 100644
          result = true;
        } break;
        case PM4_CONTEXT_UPDATE: {
-@@ -827,6 +834,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_XE_SWAP(uint32_t packet,
+@@ -808,6 +822,8 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_XE_SWAP(uint32_t packet,
+ 
+   Profiler::Flip();
+ 
++  COMMAND_PROCESSOR::UpdateZPDModeIfChanged();
++
+   // Xenia-specific VdSwap hook.
+   // VdSwap will post this to tell us we need to swap the screen/fire an
+   // interrupt.
+@@ -827,6 +843,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_XE_SWAP(uint32_t packet,
      ++read_count;
    }
    reader_.AdvanceRead((count - read_count) * sizeof(uint32_t));
@@ -352,7 +525,7 @@ index 993114a4c..5b1c497dc 100644
  
    if (COMMAND_PROCESSOR::debug_markers_enabled()) {
      COMMAND_PROCESSOR::InsertDebugMarker("PM4_XE_SWAP: 0x%08X %ux%u",
-@@ -934,7 +942,10 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_INDIRECT_BUFFER(
+@@ -934,7 +951,10 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_INDIRECT_BUFFER(
                                           list_ptr, list_length);
    }
  
@@ -363,7 +536,7 @@ index 993114a4c..5b1c497dc 100644
    return true;
  }
  
-@@ -1487,18 +1498,24 @@ bool COMMAND_PROCESSOR::ExecutePacketType3Draw(
+@@ -1487,18 +1507,24 @@ bool COMMAND_PROCESSOR::ExecutePacketType3Draw(
      // A consumer draw whose survey is still outstanding runs under the
      // backend's predicate instead of blocking. Surveys themselves are
      // ordinary draws here.
@@ -394,7 +567,7 @@ index 993114a4c..5b1c497dc 100644
        viz_draw_predicate_ = {};
  
        // Pop PM4 command marker.
-@@ -1820,6 +1837,10 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_VIZ_QUERY(
+@@ -1820,6 +1846,10 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_VIZ_QUERY(
                                           end ? "end" : "begin", id);
    }
  
@@ -3101,7 +3274,7 @@ index 000000000..a7f1c54e8
 +
 +#endif  // XENIA_GPU_STRIP_MERGE_H_
 diff --git a/src/xenia/gpu/vulkan/vulkan_command_processor.cc b/src/xenia/gpu/vulkan/vulkan_command_processor.cc
-index 5fec8507a..a4eb171e4 100644
+index 5fec8507a..9828c8800 100644
 --- a/src/xenia/gpu/vulkan/vulkan_command_processor.cc
 +++ b/src/xenia/gpu/vulkan/vulkan_command_processor.cc
 @@ -25,6 +25,7 @@
@@ -3112,7 +3285,23 @@ index 5fec8507a..a4eb171e4 100644
  #include "xenia/gpu/vulkan/vulkan_query_pool.h"
  #include "xenia/gpu/vulkan/vulkan_render_target_cache.h"
  #include "xenia/gpu/vulkan/vulkan_shader.h"
-@@ -200,12 +201,29 @@ void VulkanCommandProcessor::TracePlaybackWroteMemory(uint32_t base_ptr,
+@@ -40,6 +41,15 @@ DECLARE_bool(gpu_debug_markers);
+ DECLARE_bool(memexport_enable);
+ DECLARE_bool(submit_on_primary_buffer_end);
+ 
++DEFINE_bool(
++    memexport_barriers_on_guest_sync_only, true,
++    "Between consecutive draws with memory export writing the same memory, "
++    "insert a barrier only if the guest has submitted a command that may "
++    "synchronize memory accesses between them (anything other than constant "
++    "updates and draws). Disable if particle or other GPU-computed effects "
++    "look wrong.",
++    "GPU");
++
+ DEFINE_bool(
+     vulkan_dynamic_rendering, true,
+     "Use VK_KHR_dynamic_rendering instead of traditional render passes. "
+@@ -200,12 +210,29 @@ void VulkanCommandProcessor::TracePlaybackWroteMemory(uint32_t base_ptr,
    primitive_processor_->MemoryInvalidationCallback(base_ptr, length, true);
  }
  
@@ -3143,7 +3332,7 @@ index 5fec8507a..a4eb171e4 100644
                                             std::move(completion_callback));
  }
  
-@@ -468,6 +486,7 @@ bool VulkanCommandProcessor::SetupContext() {
+@@ -468,6 +495,7 @@ bool VulkanCommandProcessor::SetupContext() {
      XELOGE("Failed to initialize the render target cache");
      return false;
    }
@@ -3151,7 +3340,7 @@ index 5fec8507a..a4eb171e4 100644
  
    // Shared memory and ZPD counter descriptor set layout.
    zpd_hybrid_supported_ =
-@@ -1526,6 +1545,7 @@ void VulkanCommandProcessor::ShutdownContext() {
+@@ -1526,6 +1554,7 @@ void VulkanCommandProcessor::ShutdownContext() {
  
    pipeline_cache_.reset();
  
@@ -3159,8 +3348,96 @@ index 5fec8507a..a4eb171e4 100644
    render_target_cache_.reset();
  
    primitive_processor_.reset();
+@@ -4498,6 +4527,9 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
+   // references, allowing us to check the current register values at draw time.
+   const Shader::ConstantRegisterMap& constant_map_vertex =
+       vertex_shader->constant_register_map();
++  // Whether this draw reads or writes memory written by previous draws with
++  // memory export that hasn't been made visible by a barrier yet.
++  bool accesses_pending_guest_draw_writes = false;
+   {
+     // Pixel shaders fetch vertices too, at indices they compute, so the
+     // buffers they read are requested whole.
+@@ -4602,6 +4634,9 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
+               vfetch_addresses[i] << 2, vfetch_sizes[i] << 2);
+           return false;
+         }
++        accesses_pending_guest_draw_writes |=
++            shared_memory_->AreGuestDrawWritesPending(vfetch_addresses[i] << 2,
++                                                      vfetch_sizes[i] << 2);
+       }
+     }
+   }
+@@ -4612,6 +4647,9 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
+   for (const draw_util::MemExportRange& memexport_range : memexport_ranges_) {
+     uint32_t memexport_range_base_bytes = memexport_range.base_address_dwords
+                                           << 2;
++    accesses_pending_guest_draw_writes |=
++        shared_memory_->AreGuestDrawWritesPending(memexport_range_base_bytes,
++                                                  memexport_range.size_bytes);
+     // Host-routed producers write output to host_buffer_ (guest RAM), not the
+     // device buffer, so this upload is redundant. It also drops the draw when
+     // the guest committed only part of the declared capacity, so skip it.
+@@ -4643,10 +4681,37 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
+   // when memexports should be awaited instead of inserting the barrier in Use
+   // every time if memory export was done in the previous draw?
+   if (memexport_extent_start < memexport_extent_end) {
+-    shared_memory_->Use(
+-        VulkanSharedMemory::Usage::kGuestDrawReadWrite,
+-        std::make_pair(memexport_extent_start,
+-                       memexport_extent_end - memexport_extent_start));
++    // Index data fetched by the GPU directly from the shared memory.
++    if (primitive_processing_result.index_buffer_type ==
++            PrimitiveProcessor::ProcessedIndexBufferType::kGuestDMA ||
++        primitive_processing_result.index_buffer_type ==
++            PrimitiveProcessor::ProcessedIndexBufferType::kHostBuiltinForDMA) {
++      uint32_t index_size =
++          primitive_processing_result.host_index_format ==
++                      xenos::IndexFormat::kInt16 &&
++                  primitive_processing_result.index_buffer_type ==
++                      PrimitiveProcessor::ProcessedIndexBufferType::kGuestDMA
++              ? sizeof(uint16_t)
++              : sizeof(uint32_t);
++      accesses_pending_guest_draw_writes |=
++          shared_memory_->AreGuestDrawWritesPending(
++              primitive_processing_result.guest_index_base,
++              primitive_processing_result.host_draw_vertex_count * index_size);
++    }
++    std::pair<uint32_t, uint32_t> memexport_extent(
++        memexport_extent_start, memexport_extent_end - memexport_extent_start);
++    // Writes of draws not accessing the memory written by the previous ones
++    // never need to be ordered with them. Otherwise, follow the guest
++    // synchronization.
++    if (!accesses_pending_guest_draw_writes ||
++        (cvars::memexport_barriers_on_guest_sync_only &&
++         guest_sync_point_count_ == memexport_draw_sync_point_count_)) {
++      shared_memory_->UseGuestDrawReadWriteUnordered(memexport_extent);
++    } else {
++      shared_memory_->Use(VulkanSharedMemory::Usage::kGuestDrawReadWrite,
++                          memexport_extent);
++    }
++    memexport_draw_sync_point_count_ = guest_sync_point_count_;
+   } else {
+     shared_memory_->Use(VulkanSharedMemory::Usage::kRead);
+   }
+@@ -5617,6 +5682,15 @@ void VulkanCommandProcessor::PumpQueryResolves() {
+   }
+ }
+ 
++void VulkanCommandProcessor::SubmitForQueryResolve(
++    uint64_t wait_for_submission) {
++  if (wait_for_submission < GetCurrentSubmission() || !submission_open_) {
++    return;
++  }
++  EndRenderPass();
++  EndSubmission(false);
++}
++
+ bool VulkanCommandProcessor::AwaitQueryResolve(ReportHandle report_handle,
+                                                uint64_t wait_for_submission) {
+   assert_not_zero(wait_for_submission);
 diff --git a/src/xenia/gpu/vulkan/vulkan_command_processor.h b/src/xenia/gpu/vulkan/vulkan_command_processor.h
-index a677de1cb..f4843aae7 100644
+index a677de1cb..754f57d73 100644
 --- a/src/xenia/gpu/vulkan/vulkan_command_processor.h
 +++ b/src/xenia/gpu/vulkan/vulkan_command_processor.h
 @@ -177,6 +177,7 @@ class VulkanCommandProcessor final : public CommandProcessor {
@@ -3195,6 +3472,24 @@ index a677de1cb..f4843aae7 100644
    // If is_swap is true, a full frame is closed - with, if needed, cache
    // clearing and stopping capturing. Returns whether the submission was done
    // successfully, if it has failed, leaves it open.
+@@ -653,6 +654,7 @@ class VulkanCommandProcessor final : public CommandProcessor {
+   bool CloseQuery(ReportHandle report_handle, const VIZQueryHandle& viz,
+                   uint64_t& out_submission) override;
+   void PumpQueryResolves() override;
++  void SubmitForQueryResolve(uint64_t wait_for_submission) override;
+   bool AwaitQueryResolve(ReportHandle report_handle,
+                          uint64_t wait_for_submission) override;
+ 
+@@ -803,6 +805,9 @@ class VulkanCommandProcessor final : public CommandProcessor {
+   // submissions. Values updated in the beginning of a frame.
+   uint64_t frame_current_ = 1;
+   uint64_t frame_completed_ = 0;
++
++  // guest_sync_point_count_ at the last draw with memory export.
++  uint64_t memexport_draw_sync_point_count_ = UINT64_MAX;
+   // Submission indices of frames that have already been submitted.
+   uint64_t closed_frame_submissions_[kMaxFramesInFlight] = {};
+ 
 diff --git a/src/xenia/gpu/vulkan/vulkan_render_target_cache.cc b/src/xenia/gpu/vulkan/vulkan_render_target_cache.cc
 index 40aec46cd..78e14918a 100644
 --- a/src/xenia/gpu/vulkan/vulkan_render_target_cache.cc
@@ -3358,6 +3653,98 @@ index dd4b4c23f..426c89929 100644
  
      // Including all the padding, for a stable hash.
      FramebufferKey() { Reset(); }
+diff --git a/src/xenia/gpu/vulkan/vulkan_shared_memory.cc b/src/xenia/gpu/vulkan/vulkan_shared_memory.cc
+index c57e4f8f6..8573bb67f 100644
+--- a/src/xenia/gpu/vulkan/vulkan_shared_memory.cc
++++ b/src/xenia/gpu/vulkan/vulkan_shared_memory.cc
+@@ -62,6 +62,7 @@ bool VulkanSharedMemory::Initialize() {
+   if (cvars::shared_memory_zero_copy && TryInitializeZeroCopy()) {
+     last_usage_ = Usage::kTransferDestination;
+     last_written_range_ = std::make_pair<uint32_t, uint32_t>(0, 0);
++  pending_written_ranges_.clear();
+     upload_buffer_pool_ = std::make_unique<ui::vulkan::VulkanUploadBufferPool>(
+         vulkan_device, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+         xe::align(ui::vulkan::VulkanUploadBufferPool::kDefaultPageSize,
+@@ -213,6 +214,7 @@ bool VulkanSharedMemory::Initialize() {
+   // The first usage will likely be uploading.
+   last_usage_ = Usage::kTransferDestination;
+   last_written_range_ = std::make_pair<uint32_t, uint32_t>(0, 0);
++  pending_written_ranges_.clear();
+ 
+   upload_buffer_pool_ = std::make_unique<ui::vulkan::VulkanUploadBufferPool>(
+       vulkan_device, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+@@ -512,6 +514,43 @@ void VulkanSharedMemory::Use(Usage usage,
+     }
+   }
+   last_written_range_ = written_range;
++  pending_written_ranges_.clear();
++  if (written_range.second) {
++    pending_written_ranges_.push_back(written_range);
++  }
++}
++
++bool VulkanSharedMemory::AreGuestDrawWritesPending(uint32_t start,
++                                                   uint32_t length) const {
++  if (last_usage_ != Usage::kGuestDrawReadWrite || !length) {
++    return false;
++  }
++  for (const std::pair<uint32_t, uint32_t>& range : pending_written_ranges_) {
++    if (start < range.first + range.second && range.first < start + length) {
++      return true;
++    }
++  }
++  return false;
++}
++
++void VulkanSharedMemory::UseGuestDrawReadWriteUnordered(
++    std::pair<uint32_t, uint32_t> written_range) {
++  written_range.first = std::min(written_range.first, kBufferSize);
++  written_range.second =
++      std::min(written_range.second, kBufferSize - written_range.first);
++  if (last_usage_ != Usage::kGuestDrawReadWrite ||
++      !last_written_range_.second || !written_range.second ||
++      pending_written_ranges_.size() >= kMaxPendingWrittenRanges) {
++    Use(Usage::kGuestDrawReadWrite, written_range);
++    return;
++  }
++  uint32_t extent_start =
++      std::min(last_written_range_.first, written_range.first);
++  uint32_t extent_end =
++      std::max(last_written_range_.first + last_written_range_.second,
++               written_range.first + written_range.second);
++  last_written_range_ = std::make_pair(extent_start, extent_end - extent_start);
++  pending_written_ranges_.push_back(written_range);
+ }
+ 
+ bool VulkanSharedMemory::InitializeTraceSubmitDownloads() {
+diff --git a/src/xenia/gpu/vulkan/vulkan_shared_memory.h b/src/xenia/gpu/vulkan/vulkan_shared_memory.h
+index 27b194000..e91d92615 100644
+--- a/src/xenia/gpu/vulkan/vulkan_shared_memory.h
++++ b/src/xenia/gpu/vulkan/vulkan_shared_memory.h
+@@ -52,6 +52,13 @@ class VulkanSharedMemory : public SharedMemory {
+   // Inserts a pipeline barrier for the target usage, also ensuring consecutive
+   // read-write accesses are ordered with each other.
+   void Use(Usage usage, std::pair<uint32_t, uint32_t> written_range = {});
++  // Whether guest draw writes not yet made visible by a barrier overlap the
++  // range. Draws not accessing such writes don't need to be ordered with them.
++  bool AreGuestDrawWritesPending(uint32_t start, uint32_t length) const;
++  // Like Use(Usage::kGuestDrawReadWrite, written_range), but defers the barrier
++  // between consecutive memexport draws the caller knows don't need one.
++  void UseGuestDrawReadWriteUnordered(
++      std::pair<uint32_t, uint32_t> written_range);
+ 
+   VkBuffer buffer() const { return buffer_; }
+ 
+@@ -113,6 +120,9 @@ class VulkanSharedMemory : public SharedMemory {
+ 
+   Usage last_usage_;
+   std::pair<uint32_t, uint32_t> last_written_range_;
++  // Individual ranges in last_written_range_, for precise overlap checks.
++  static constexpr size_t kMaxPendingWrittenRanges = 64;
++  std::vector<std::pair<uint32_t, uint32_t>> pending_written_ranges_;
+ 
+   // Uploads of pages nothing in the submission has used yet are recorded ahead
+   // of its commands, between a barrier out of the usage the previous submission
 diff --git a/src/xenia/kernel/guest_scheduler.cc b/src/xenia/kernel/guest_scheduler.cc
 index f7d26387c..72f9c8d4f 100644
 --- a/src/xenia/kernel/guest_scheduler.cc
@@ -3427,10 +3814,34 @@ index b531c467e..570162740 100644
        new xe::ui::HostNotificationWindow(
            emulator_->imgui_drawer(), "Warning!",
 diff --git a/src/xenia/kernel/xam/achievement_manager.cc b/src/xenia/kernel/xam/achievement_manager.cc
-index fe86241cc..779e8d0e0 100644
+index fe86241cc..3a72038f4 100644
 --- a/src/xenia/kernel/xam/achievement_manager.cc
 +++ b/src/xenia/kernel/xam/achievement_manager.cc
-@@ -150,6 +150,7 @@ bool AchievementManager::DoesAchievementExist(
+@@ -39,6 +39,12 @@ namespace xe {
+ namespace kernel {
+ namespace xam {
+ 
++static EarnedListener earned_listener;
++
++void SetEarnedListener(EarnedListener listener) {
++  earned_listener = std::move(listener);
++}
++
+ AchievementManager::AchievementManager() {
+   default_achievements_backend_ = std::make_unique<GpdAchievementBackend>();
+ 
+@@ -90,6 +96,10 @@ void AchievementManager::EarnAchievement(const uint64_t xuid,
+     // Something went really wrong!
+     return;
+   }
++  if (earned_listener) {
++    earned_listener(&achievement.value(), "",
++                    GetAchievementIcon(xuid, title_id, achievement_id));
++  }
+   ShowAchievementEarnedNotification(&achievement.value());
+ }
+ 
+@@ -150,6 +160,7 @@ bool AchievementManager::DoesAchievementExist(
  static void ShowEarnedNotification(const std::string& title,
                                     const std::string& description) {
    const Emulator* emulator = kernel_state()->emulator();
@@ -3438,6 +3849,43 @@ index fe86241cc..779e8d0e0 100644
    ui::WindowedAppContext& app_context =
        emulator->display_window()->app_context();
    ui::ImGuiDrawer* imgui_drawer = emulator->imgui_drawer();
+@@ -188,6 +199,9 @@ void AchievementManager::EarnAvatarAward(const uint32_t user_index,
+   const auto name =
+       xam_state->user_tracker()->EarnAvatarAward(user->xuid(), award_id);
+   if (name && cvars::show_achievement_notification) {
++    if (earned_listener) {
++      earned_listener(nullptr, *name, {});
++    }
+     ShowEarnedNotification("Avatar award unlocked", *name);
+   }
+ 
+diff --git a/src/xenia/kernel/xam/achievement_manager.h b/src/xenia/kernel/xam/achievement_manager.h
+index 3157d690c..a89665b27 100644
+--- a/src/xenia/kernel/xam/achievement_manager.h
++++ b/src/xenia/kernel/xam/achievement_manager.h
+@@ -10,6 +10,7 @@
+ #ifndef XENIA_KERNEL_XAM_ACHIEVEMENT_MANAGER_H_
+ #define XENIA_KERNEL_XAM_ACHIEVEMENT_MANAGER_H_
+ 
++#include <functional>
+ #include <map>
+ #include <optional>
+ #include <string>
+@@ -108,6 +109,14 @@ struct TitleAchievementsProfileInfo {
+ // booted game (name, title_id, last boot time etc)
+ // 2. In specific Title ID directory GPD contains there structure below for
+ // every achievement. (unlocked or not)
++struct Achievement;
++// Told of what a user earns, for a host without a window to show it in: an
++// achievement (with its icon, a PNG), or an avatar award's name alone.
++using EarnedListener =
++    std::function<void(const Achievement* achievement,
++                       const std::string& award, std::span<const uint8_t>)>;
++void SetEarnedListener(EarnedListener listener);
++
+ struct Achievement {
+   Achievement() {};
+ 
 diff --git a/src/xenia/kernel/xam/profile_manager.cc b/src/xenia/kernel/xam/profile_manager.cc
 index a2381ca70..f46b7c621 100644
 --- a/src/xenia/kernel/xam/profile_manager.cc
@@ -3807,6 +4255,162 @@ index 000000000..5dabf0f51
 +  xenia-helper-sdl xenia-net uxtheme
 +)
 +xe_target_defaults(xenia-lr)
+diff --git a/src/xenia/lr/color_lut.h b/src/xenia/lr/color_lut.h
+new file mode 100644
+index 000000000..7c30357de
+--- /dev/null
++++ b/src/xenia/lr/color_lut.h
+@@ -0,0 +1,150 @@
++/**
++ * Color correction of the guest output with a 3D lookup table (a .cube file),
++ * as xenia-canary PR 1377 does in its Vulkan window presenter. The libretro
++ * bridge has no window to paint, so the picture handed to the front end gets
++ * it instead, through a table of every 24-bit color made once.
++ */
++#ifndef XENIA_LR_COLOR_LUT_H_
++#define XENIA_LR_COLOR_LUT_H_
++
++#include <algorithm>
++#include <array>
++#include <cstdint>
++#include <filesystem>
++#include <fstream>
++#include <sstream>
++#include <string>
++#include <thread>
++#include <vector>
++
++namespace xe {
++namespace lr {
++
++class ColorLut {
++ public:
++  bool active() const { return !table_.empty(); }
++  // v: R G B X in memory. Returns XRGB8888.
++  uint32_t Map(uint32_t v) const { return table_[v & 0xFFFFFF]; }
++
++  // false with why when the file can't be used.
++  bool Load(const std::filesystem::path& path, double strength,
++            std::string& why) {
++    table_.clear();
++    std::ifstream file(path);
++    if (!file) {
++      why = "the file can't be opened";
++      return false;
++    }
++    uint32_t size = 0;
++    std::array<float, 3> lo = {0, 0, 0}, hi = {1, 1, 1};
++    std::vector<std::array<float, 3>> cube;
++    std::string line;
++    while (std::getline(file, line)) {
++      const size_t first = line.find_first_not_of(" \t\r\n");
++      if (first == std::string::npos || line[first] == '#') continue;
++      std::istringstream in(line.substr(first));
++      std::string word;
++      in >> word;
++      if (word == "LUT_3D_SIZE") {
++        in >> size;
++        if (size < 2 || size > 64) {
++          why = "its size isn't from 2 to 64";
++          return false;
++        }
++      } else if (word == "DOMAIN_MIN") {
++        in >> lo[0] >> lo[1] >> lo[2];
++      } else if (word == "DOMAIN_MAX") {
++        in >> hi[0] >> hi[1] >> hi[2];
++      } else if (word == "LUT_1D_SIZE") {
++        why = "it's a 1D table";
++        return false;
++      } else if (word == "TITLE" || word.rfind("LUT_", 0) == 0) {
++      } else {
++        std::istringstream values(line.substr(first));
++        std::array<float, 3> c;
++        if (!(values >> c[0] >> c[1] >> c[2])) {
++          why = "a line isn't a color";
++          return false;
++        }
++        cube.push_back(c);
++      }
++    }
++    if (!size || cube.size() != size_t(size) * size * size) {
++      why = "the number of colors doesn't match its size";
++      return false;
++    }
++    for (int c = 0; c < 3; c++) {
++      if (!(hi[c] > lo[c])) {
++        why = "its domain is empty";
++        return false;
++      }
++    }
++    const float k = float(std::clamp(strength, 0.0, 1.0));
++    // Where each 8-bit input falls between two entries, each channel.
++    struct At {
++      uint32_t i;
++      float f;
++    };
++    std::array<std::array<At, 256>, 3> at;
++    for (int c = 0; c < 3; c++) {
++      for (int v = 0; v < 256; v++) {
++        const float x =
++            std::clamp((v / 255.0f - lo[c]) / (hi[c] - lo[c]), 0.0f, 1.0f) *
++            float(size - 1);
++        const uint32_t i = std::min(uint32_t(x), size - 2);
++        at[c][v] = {i, x - float(i)};
++      }
++    }
++    std::vector<uint32_t> table(size_t(1) << 24);
++    auto slice = [&](uint32_t b0, uint32_t b1) {
++      for (uint32_t b = b0; b < b1; b++) {
++        const At ab = at[2][b];
++        for (uint32_t g = 0; g < 256; g++) {
++          const At ag = at[1][g];
++          for (uint32_t r = 0; r < 256; r++) {
++            const At ar = at[0][r];
++            const uint32_t in[3] = {r, g, b};
++            uint32_t out[3];
++            for (int c = 0; c < 3; c++) {
++              float plane[2];
++              for (uint32_t z = 0; z < 2; z++) {
++                float row[2];
++                for (uint32_t y = 0; y < 2; y++) {
++                  // Red varies the fastest.
++                  const size_t p =
++                      (size_t(ab.i + z) * size + ag.i + y) * size + ar.i;
++                  row[y] = cube[p][c] + (cube[p + 1][c] - cube[p][c]) * ar.f;
++                }
++                plane[z] = row[0] + (row[1] - row[0]) * ag.f;
++              }
++              const float to = plane[0] + (plane[1] - plane[0]) * ab.f;
++              const float from = in[c] / 255.0f;
++              out[c] = uint32_t(
++                  std::clamp(from + (to - from) * k, 0.0f, 1.0f) * 255.0f +
++                  0.5f);
++            }
++            table[b << 16 | g << 8 | r] =
++                0xFF000000u | out[0] << 16 | out[1] << 8 | out[2];
++          }
++        }
++      }
++    };
++    const uint32_t n =
++        std::clamp(std::thread::hardware_concurrency() / 2, 1u, 8u);
++    std::vector<std::thread> threads;
++    for (uint32_t i = 0; i < n; i++) {
++      threads.emplace_back(slice, 256 * i / n, 256 * (i + 1) / n);
++    }
++    for (auto& t : threads) t.join();
++    table_ = std::move(table);
++    return true;
++  }
++
++ private:
++  std::vector<uint32_t> table_;
++};
++
++}  // namespace lr
++}  // namespace xe
++
++#endif  // XENIA_LR_COLOR_LUT_H_
 diff --git a/src/xenia/lr/content.cc b/src/xenia/lr/content.cc
 new file mode 100644
 index 000000000..23176b0d9
@@ -4006,10 +4610,10 @@ index 000000000..23176b0d9
 +}  // namespace xe::lr
 diff --git a/src/xenia/lr/lr_shm.h b/src/xenia/lr/lr_shm.h
 new file mode 100644
-index 000000000..ad8d55ee7
+index 000000000..b51269312
 --- /dev/null
 +++ b/src/xenia/lr/lr_shm.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,113 @@
 +/**
 + * Xenia libretro bridge — the shared block between xbox360_libretro.dll (the
 + * libretro core the front end loads) and xenia_lr.exe (the emulator, run as a
@@ -4066,6 +4670,16 @@ index 000000000..ad8d55ee7
 +  uint32_t pad_;
 +} LrFrameHdr;
 +
++#define LR_ACH 8u
++typedef struct LrAchievement {
++  uint32_t gamerscore;
++  uint32_t award;      /* 1 an avatar award, 0 an achievement */
++  uint32_t icon_bytes; /* of icon, a PNG; 0 none */
++  char name[256];      /* UTF-8, in the console's language */
++  char text[512];
++  uint8_t icon[65536];
++} LrAchievement;
++
 +typedef struct LrShm {
 +  uint32_t magic, version;
 +  uint32_t dll_pid;
@@ -4098,6 +4712,11 @@ index 000000000..ad8d55ee7
 +  volatile int32_t shader_activity;
 +  volatile uint64_t shader_last_activity_ms;
 +  uint8_t pad_[4080];
++
++  /* achievements earned: number ach_seq - 1 (the newest) is in
++   * ach[(ach_seq - 1) % LR_ACH]; written before the count moves */
++  volatile int64_t ach_seq;
++  LrAchievement ach[LR_ACH];
 +} LrShm;
 +
 +#define LR_PIXELS_OFFSET (((sizeof(LrShm) + 65535u) / 65536u) * 65536u)
@@ -4110,10 +4729,10 @@ index 000000000..ad8d55ee7
 +#endif  // XENIA_LR_SHM_H_
 diff --git a/src/xenia/lr/xenia_lr_main.cc b/src/xenia/lr/xenia_lr_main.cc
 new file mode 100644
-index 000000000..d79af85af
+index 000000000..90893259c
 --- /dev/null
 +++ b/src/xenia/lr/xenia_lr_main.cc
-@@ -0,0 +1,994 @@
+@@ -0,0 +1,1072 @@
 +/**
 + * xenia_lr — Xenia run for the libretro bridge (lr_shm.h): no window, no
 + * sound device and no controllers of its own. Started by xbox360_libretro.dll
@@ -4158,9 +4777,11 @@ index 000000000..d79af85af
 +#include "xenia/kernel/kernel_flags.h"
 +#include "xenia/kernel/xam/profile_manager.h"
 +#include "xenia/ui/config_helpers.h"
++#include "xenia/kernel/xam/achievement_manager.h"
 +#include "xenia/kernel/xam/xam_module.h"
 +#include "xenia/kernel/xam/xam_state.h"
 +#include "xenia/kernel/xconfig.h"
++#include "xenia/lr/color_lut.h"
 +#include "xenia/lr/lr_shm.h"
 +#include "xenia/ui/presenter.h"
 +#include "xenia/ui/virtual_key.h"
@@ -4177,6 +4798,17 @@ index 000000000..d79af85af
 +
 +DEFINE_path(storage_root, "", "Root path for persistent internal data.",
 +            "Storage");
++DEFINE_bool(color_correction, false,
++            "Apply a 3D LUT color correction to the picture.", "Video");
++DEFINE_path(color_correction_lut, "",
++            "Path to the .cube 3D LUT file of the color correction. A relative "
++            "path is looked for in the folder of the game's files, then in the "
++            "storage root.",
++            "Video");
++DEFINE_double(color_correction_strength, 1.0,
++              "Blend between the original and the color-corrected picture, from "
++              "0 to 1.",
++              "Video");
 +DEFINE_bool(mount_cache, true, "Enable cache mount", "Storage");
 +
 +DEFINE_int32(lr_players, 2, "Local controllers and signed-in users (1-4).", "Fliperama");
@@ -4681,6 +5313,8 @@ index 000000000..d79af85af
 +
 +// ------------------------------------------------------------- pictures
 +
++static ColorLut g_lut;
++
 +static void Publish(const ui::RawImage& img) {
 +  if (!g_sh || !img.width || !img.height) {
 +    return;
@@ -4697,6 +5331,7 @@ index 000000000..d79af85af
 +  LrFrameHdr* fh = &g_sh->frame[i];
 +  InterlockedIncrement64((volatile LONG64*)&fh->seq);
 +  uint8_t* dst = lr_pixels(g_sh, i);
++  const bool lut = g_lut.active();
 +  for (uint32_t y = 0; y < h; y++) {
 +    const uint32_t* s =
 +        reinterpret_cast<const uint32_t*>(img.data.data() + (size_t(y) * img.height / h) * img.stride);
@@ -4704,8 +5339,9 @@ index 000000000..d79af85af
 +    for (uint32_t x = 0; x < w; x++) {
 +      // R G B X in memory to B G R X (XRGB8888)
 +      const uint32_t v = s[w == img.width ? x : (size_t(x) * img.width / w)];
-+      d[x] = ((v & 0xFF) << 16) | (v & 0xFF00) | ((v >> 16) & 0xFF) |
-+             0xFF000000u;
++      d[x] = lut ? g_lut.Map(v)
++                 : ((v & 0xFF) << 16) | (v & 0xFF00) | ((v >> 16) & 0xFF) |
++                       0xFF000000u;
 +    }
 +  }
 +  fh->w = w;
@@ -5001,6 +5637,32 @@ index 000000000..d79af85af
 +        result));
 +    Leave(3);
 +  }
++  kernel::xam::SetEarnedListener([](const kernel::xam::Achievement* earned,
++                                    const std::string& award,
++                                    std::span<const uint8_t> icon) {
++    static std::mutex mutex;
++    std::lock_guard<std::mutex> lock(mutex);
++    const int64_t n = g_sh->ach_seq;
++    LrAchievement& slot = g_sh->ach[n % LR_ACH];
++    std::memset(&slot, 0, offsetof(LrAchievement, icon));
++    if (earned) {
++      slot.gamerscore = earned->gamerscore;
++      string_util::copy_truncating(
++          slot.name, xe::to_utf8(earned->achievement_name), sizeof(slot.name));
++      string_util::copy_truncating(
++          slot.text, xe::to_utf8(earned->unlocked_description),
++          sizeof(slot.text));
++      if (!icon.empty() && icon.size() <= sizeof(slot.icon)) {
++        std::memcpy(slot.icon, icon.data(), icon.size());
++        slot.icon_bytes = uint32_t(icon.size());
++      }
++    } else {
++      slot.award = 1;
++      string_util::copy_truncating(slot.name, award, sizeof(slot.name));
++    }
++    InterlockedExchange64((volatile LONG64*)&g_sh->ach_seq, n + 1);
++    XELOGI("libretro bridge: earned {}", slot.name);
++  });
 +  Mixer::Get().Start();
 +  try {
 +    if (!PreparePlayers(emulator.get(), storage_root, players)) {
@@ -5032,6 +5694,24 @@ index 000000000..d79af85af
 +    xam->loader_data().host_path = xe::path_to_utf8(target);
 +  }
 +
++  // after the launch, which reads the game's own config
++  if (cvars::color_correction && cvars::color_correction_strength > 0.0) {
++    std::filesystem::path lut = cvars::color_correction_lut;
++    std::error_code ec;
++    if (!lut.empty() && lut.is_relative()) {
++      const auto beside = target.parent_path() / lut;
++      lut = std::filesystem::exists(beside, ec) ? beside : storage_root / lut;
++    }
++    std::string why;
++    if (lut.empty()) {
++      XELOGW("libretro bridge: color correction on with no LUT file");
++    } else if (g_lut.Load(lut, cvars::color_correction_strength, why)) {
++      XELOGI("libretro bridge: color correction on");
++    } else {
++      XELOGE("libretro bridge: the LUT can't be used: {}", why);
++    }
++  }
++
 +  ui::Presenter* presenter = emulator->graphics_system()
 +                                 ? emulator->graphics_system()->presenter()
 +                                 : nullptr;
@@ -5052,6 +5732,23 @@ index 000000000..d79af85af
 +      Sleep(16);
 +    }
 +    const uint64_t now = GetTickCount64();
++    // The front end's tests of the notice: the title's first achievement.
++    static uint64_t test_at =
++        GetEnvironmentVariableA("FLIPERAMA_TEST_ACHIEVEMENT", nullptr, 0)
++            ? now + 12000
++            : 0;
++    if (test_at && now >= test_at && emulator->is_title_open()) {
++      test_at = 0;
++      auto* xam_state = emulator->kernel_state()->xam_state();
++      if (auto* profile = xam_state->GetUserProfile(uint32_t(0))) {
++        const auto all = xam_state->achievement_manager()->GetTitleAchievements(
++            profile->xuid(), emulator->title_id());
++        if (!all.empty()) {
++          xam_state->achievement_manager()->EarnAchievement(
++              profile->xuid(), emulator->title_id(), all[0].achievement_id);
++        }
++      }
++    }
 +    if (now - last_parent_check >= 100) {
 +      last_parent_check = now;
 +      if (parent && WaitForSingleObject(parent, 0) == WAIT_OBJECT_0) {

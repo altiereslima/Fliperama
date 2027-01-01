@@ -72,6 +72,64 @@ pub struct Toast {
     ttl: Duration,
 }
 
+const ACHIEVEMENT_SECS: f32 = 6.0;
+
+/// Conquista na tela; o relógio só começa quando ela aparece, uma por vez.
+struct AchievementNotice {
+    title: String,
+    name: String,
+    text: String,
+    icon: Option<egui::TextureHandle>,
+    born: Option<Instant>,
+}
+
+impl AchievementNotice {
+    fn new(ctx: &egui::Context, a: crate::libretro::Achievement) -> Self {
+        let icon = image::load_from_memory(&a.icon).ok().map(|img| {
+            let img = img.into_rgba8();
+            let size = [img.width() as usize, img.height() as usize];
+            ctx.load_texture("conquista", egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()), egui::TextureOptions::LINEAR)
+        });
+        let title = if a.award {
+            tr("Prêmio de avatar desbloqueado").into()
+        } else {
+            localized("Conquista desbloqueada · {} G", &[&a.gamerscore])
+        };
+        Self { title, name: a.name, text: a.text, icon, born: None }
+    }
+
+    fn draw(&self, p: &egui::Painter, m: &Metrics, age: f32) {
+        let a = (age / 0.25).min((ACHIEVEMENT_SECS - age) / 0.4).clamp(0.0, 1.0);
+        let ease = 1.0 - (1.0 - a).powi(3);
+        let rect = Rect::from_center_size(
+            pos2(m.screen.center().x, m.screen.bottom() - m.px(128.0) + (1.0 - ease) * m.px(40.0)),
+            vec2(m.px(720.0), m.px(136.0)),
+        );
+        let radius = CornerRadius::from(m.px(26.0));
+        shadow(p, rect, m.px(26.0), m.px(26.0), 0.6 * a);
+        p.rect_filled(rect, radius, with_alpha(Color32::from_rgb(16, 18, 28), 0.96 * a));
+        p.rect_stroke(rect, radius, egui::Stroke::new(m.px(1.5), with_alpha(ACCENT, 0.7 * a)), egui::StrokeKind::Inside);
+        let side = m.px(96.0);
+        let art = Rect::from_min_size(rect.left_top() + vec2(m.px(20.0), m.px(20.0)), vec2(side, side));
+        match &self.icon {
+            Some(icon) => image_rounded(p, icon, art, m.px(16.0), Color32::from_white_alpha((255.0 * a) as u8)),
+            None => {
+                p.rect_filled(art, CornerRadius::from(m.px(16.0)), with_alpha(ACCENT, 0.2 * a));
+                p.text(art.center(), Align2::CENTER_CENTER, IC_STAR, icons(m.px(46.0)), with_alpha(ACCENT, a));
+            }
+        }
+        let x = art.right() + m.px(24.0);
+        let width = rect.right() - m.px(26.0) - x;
+        // sem descrição, as duas linhas ficam centralizadas na altura
+        let top = rect.top() + m.px(if self.text.is_empty() { 36.0 } else { 20.0 });
+        text_fit(p, pos2(x, top), Align2::LEFT_TOP, &self.title, bold(m.px(19.0)), with_alpha(ACCENT, a), width);
+        text_fit(p, pos2(x, top + m.px(27.0)), Align2::LEFT_TOP, &self.name, bold(m.px(28.0)), with_alpha(TEXT, a), width);
+        if !self.text.is_empty() {
+            text_fit(p, pos2(x, top + m.px(66.0)), Align2::LEFT_TOP, &self.text, regular(m.px(20.0)), with_alpha(MUTED, a), width);
+        }
+    }
+}
+
 pub struct Confirm {
     pub text: String,
     pub yes: ConfirmAction,
@@ -134,6 +192,7 @@ pub struct Ui {
     stack: Vec<Screen>,
     pub overlay: Option<overlay::Overlay>,
     toasts: Vec<Toast>,
+    achievements: std::collections::VecDeque<AchievementNotice>,
     pending_launch: Option<(PathBuf, String, Color32, u32, Option<System>)>,
     confirm: Option<Confirm>,
     home: HomeState,
@@ -241,6 +300,7 @@ impl Ui {
             stack: vec![Screen::Home],
             overlay: None,
             toasts: Vec::new(),
+            achievements: Default::default(),
             pending_launch: None,
             confirm: None,
             home: HomeState::default(),
@@ -361,9 +421,17 @@ impl Ui {
             let now = Instant::now();
             for msg in s.rt.messages.drain(..) {
                 if !msg.text.trim().is_empty() {
-                    self.toasts.push(Toast { text: msg.text, born: now, ttl: msg.until.saturating_duration_since(now).max(Duration::from_millis(1500)) });
+                    self.toasts.push(Toast { text: crate::i18n::core_message(&msg.text), born: now, ttl: msg.until.saturating_duration_since(now).max(Duration::from_millis(1500)) });
                 }
             }
+        }
+
+        // conquistas do Xbox 360, uma de cada vez
+        match session.as_ref() {
+            Some(s) => while let Some(a) = s.rt.next_achievement() {
+                self.achievements.push_back(AchievementNotice::new(&ctx, a));
+            },
+            None => self.achievements.clear(),
         }
 
         // Abrindo… (um quadro de carregamento antes da carga pesada)
@@ -416,6 +484,15 @@ impl Ui {
                     fg.circle_filled(center + vec2(a.cos(), a.sin()) * m.px(10.0), m.px(2.8), with_alpha(ACCENT, 0.1 + i as f32 * 0.1));
                 }
                 fg.text(center + vec2(m.px(26.0), 0.0), Align2::LEFT_CENTER, notice, font, TEXT);
+                ctx.request_repaint();
+            }
+            if let Some(notice) = self.achievements.front_mut() {
+                let age = notice.born.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
+                if age < ACHIEVEMENT_SECS {
+                    notice.draw(&fg, &m, age);
+                } else {
+                    self.achievements.pop_front();
+                }
                 ctx.request_repaint();
             }
             let status = if cfg.show_fps {
@@ -710,7 +787,7 @@ impl Ui {
                 inner.galley(pr.center() - pill.size() / 2.0, pill, Color32::WHITE);
             }
             text_fit(&inner, pos2(rr.left() + m.px(20.0), rr.bottom() - m.px(58.0)), Align2::LEFT_CENTER, info.name, bold(m.px(28.0)), Color32::WHITE, rr.width() - m.px(36.0));
-            inner.text(pos2(rr.left() + m.px(20.0), rr.bottom() - m.px(26.0)), Align2::LEFT_CENTER, format!("{} · {}", info.maker, info.year), regular(m.px(18.0)), Color32::from_white_alpha(190));
+            inner.text(pos2(rr.left() + m.px(20.0), rr.bottom() - m.px(26.0)), Align2::LEFT_CENTER, format!("{} · {}", tr(info.maker), info.year), regular(m.px(18.0)), Color32::from_white_alpha(190));
         }
         y += row_heights[SYSTEMS_ROW];
 
@@ -861,7 +938,7 @@ impl Ui {
         }
         p.text(pos2(tx, top), Align2::LEFT_TOP, info.name, bold(m.px(52.0)), TEXT);
         let sub = localized(if n == 1 { "{} jogo" } else { "{} jogos" }, &[&n]);
-        p.text(pos2(tx, top + m.px(66.0)), Align2::LEFT_TOP, format!("{} · {} · {}", info.maker, info.year, sub), regular(m.px(22.0)), MUTED);
+        p.text(pos2(tx, top + m.px(66.0)), Align2::LEFT_TOP, format!("{} · {} · {}", tr(info.maker), info.year, sub), regular(m.px(22.0)), MUTED);
 
         if n == 0 {
             let r = Rect::from_min_size(pos2(left, top + m.px(150.0)), vec2(m.px(900.0), m.px(260.0)));
@@ -970,7 +1047,7 @@ impl Ui {
     fn draw_toasts(&mut self, p: &egui::Painter, m: &Metrics) {
         let now = Instant::now();
         self.toasts.retain(|t| now.duration_since(t.born) < t.ttl);
-        let mut y = m.screen.bottom() - m.px(120.0);
+        let mut y = m.screen.bottom() - m.px(if self.achievements.is_empty() { 120.0 } else { 250.0 });
         for t in self.toasts.iter().rev().take(4) {
             let age = now.duration_since(t.born).as_secs_f32();
             let left = (t.ttl.as_secs_f32() - age).max(0.0);
@@ -1034,7 +1111,7 @@ fn draw_badge(p: &egui::Painter, m: &Metrics, sys: System, sp: Option<&sprites::
     let h = m.px(128.0);
     let icon = sprites::snap(m.px(96.0));
     let name = p.layout_no_wrap(info.name.to_string(), bold(m.px(34.0)), Color32::WHITE);
-    let sub = format!("{} · {}", info.maker, info.year);
+    let sub = format!("{} · {}", tr(info.maker), info.year);
     let subg = p.layout_no_wrap(sub.clone(), regular(m.px(20.0)), MUTED);
     let w = m.px(28.0) + icon + m.px(22.0) + name.size().x.max(subg.size().x) + m.px(34.0);
     let x = m.screen.left() + m.px(48.0) - (1.0 - ease) * m.px(40.0);

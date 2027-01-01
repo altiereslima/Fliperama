@@ -6,6 +6,7 @@ avpack i32
 break_condition_gpr i32
 break_condition_value u64
 break_on_instruction u64
+color_correction_strength float
 console_type i32
 cpu_trace_mask u32
 defaults_date u32

@@ -43,6 +43,18 @@ A pasta de cada jogo pode conter os seguintes itens.
 
 O frontend consulta `fliperama_xbox360_shader_busy` para exibir o aviso de carregamento durante a preparação dos shaders. Esse aviso pode ser desativado nas configurações do Fliperama.
 
+Conquistas desbloqueadas chegam por `fliperama_xbox360_next_achievement`, com nome, descrição, pontos e o ícone PNG do jogo. Um frontend que não chama essa função recebe uma mensagem comum do libretro. A opção _show_achievement_notification_ desliga o aviso. Para testar a tela, defina a variável de ambiente `FLIPERAMA_TEST_ACHIEVEMENT` antes de abrir o jogo: a primeira conquista do título é desbloqueada após 12 segundos no perfil em uso.
+
+## Partes do Xenia Canary
+
+- [PR 1393](https://github.com/xenia-canary/xenia-canary/pull/1393): menos barreiras entre desenhos que gravam na memória e testes de visibilidade exatos sem bloquear a CPU. A opção _memexport_barriers_on_guest_sync_only_ volta ao comportamento anterior.
+- [PR 1377](https://github.com/xenia-canary/xenia-canary/pull/1377): correção de cor com LUT 3D no formato `.cube`, pelas opções _color_correction_, _color_correction_lut_ e _color_correction_strength_. Aqui ela é aplicada à imagem entregue ao frontend.
+- O suporte a APC do commit `38b6ea46b` já existe no Edge. Os commits `e58926996` e `ac78e1cb5` tratam da convenção de chamadas do Linux e do macOS e não alteram o build para Windows.
+
+## Textos das opções
+
+Nomes e explicações em português e espanhol ficam em _assets/locales/xenia.txt_ do frontend. Um teste falha se uma opção nova do catálogo ficar sem tradução.
+
 O sistema entra com dois perfis locais por padrão. O menu permite selecionar entre um e quatro controles. Alterações de perfis são aplicadas no início da próxima sessão e contas excluídas vão para _removed-profiles_ sem apagar os saves.
 
 A opção _GPU.merge_tiled_frames_ integra o [PR 412](https://github.com/has207/xenia-edge/pull/412) de forma experimental. Ela começa desligada e pode aumentar o consumo de memória de vídeo.

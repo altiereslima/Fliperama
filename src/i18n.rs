@@ -106,9 +106,113 @@ pub fn text(template: &str, values: &[&dyn std::fmt::Display]) -> String {
     result
 }
 
+/// Aviso vindo de um núcleo nosso: traduz a frase e mantém o prefixo e o código do erro.
+pub fn core_message(message: &str) -> String {
+    let (prefix, body) = ["Xbox 360: ", "Xbox: "]
+        .iter()
+        .find_map(|p| message.strip_prefix(p).map(|rest| (*p, rest)))
+        .unwrap_or(("", message));
+    let code = body.find("(0x").and_then(|i| {
+        let code = &body[i + 1..][..body[i + 1..].find(')')?];
+        Some((body.replacen(code, "{}", 1), code))
+    });
+    match code {
+        Some((template, code)) => format!("{prefix}{}", text(&template, &[&code])),
+        None => format!("{prefix}{}", tr(body)),
+    }
+}
+
+/// Nome e explicação de uma opção do Xenia Edge; `@Categoria` dá o nome da categoria.
+/// Em inglês o próprio emulador já traz o texto.
+pub fn xenia(key: &str) -> Option<(&'static str, &'static str)> {
+    static OPTIONS: OnceLock<HashMap<&'static str, [&'static str; 4]>> = OnceLock::new();
+    let first = match current() {
+        Language::Portuguese => 0,
+        Language::Spanish => 2,
+        Language::English => return None,
+    };
+    let fields = OPTIONS
+        .get_or_init(|| {
+            include_str!("../assets/locales/xenia.txt")
+                .lines()
+                .filter(|line| !line.starts_with('#'))
+                .filter_map(|line| {
+                    let mut f = line.split('|').map(str::trim);
+                    Some((f.next()?, [f.next()?, f.next()?, f.next()?, f.next()?]))
+                })
+                .collect()
+        })
+        .get(key)?;
+    Some((fields[first], fields[first + 1]))
+}
+
+#[cfg(test)]
+pub static LANGUAGE_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn core_messages_keep_prefix_and_code() {
+        let _guard = LANGUAGE_TEST.lock().unwrap();
+        set_language(LanguageChoice::English);
+        assert_eq!(core_message("Xbox 360: O jogo terminou."), "Xbox 360: The game ended.");
+        assert_eq!(core_message("O jogo não abriu (0x80000001)."), "The game did not open (0x80000001).");
+        assert_eq!(core_message("Xbox: unknown"), "Xbox: unknown");
+        set_language(LanguageChoice::Portuguese);
+    }
+
+    #[test]
+    fn every_xenia_option_and_category_is_translated() {
+        let _guard = LANGUAGE_TEST.lock().unwrap();
+        let template: toml_edit::DocumentMut = include_str!("../assets/xenia-edge.config.toml").trim_start_matches('\u{feff}').parse().unwrap();
+        fn visit(table: &toml_edit::Table, prefix: &str) {
+            for (name, item) in table.iter() {
+                if let Some(nested) = item.as_table() {
+                    let full = if prefix.is_empty() { name.to_owned() } else { format!("{prefix}.{name}") };
+                    assert!(xenia(&format!("@{full}")).is_some_and(|(n, _)| !n.is_empty()), "categoria {full}");
+                    visit(nested, &full);
+                } else {
+                    assert!(xenia(name).is_some_and(|(n, h)| !n.is_empty() && !h.is_empty()), "opção {name}");
+                }
+            }
+        }
+        for language in [LanguageChoice::Spanish, LanguageChoice::Portuguese] {
+            set_language(language);
+            visit(template.as_table(), "");
+        }
+    }
+
+    /// Todo texto fixo passado a tr()/text() existe nos catálogos.
+    #[test]
+    fn interface_texts_are_in_the_catalogues() {
+        let en: HashMap<String, String> = toml::from_str(include_str!("../assets/locales/en.toml")).unwrap();
+        fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() { sources(&path, out) } else if path.extension().is_some_and(|e| e == "rs") { out.push(path) }
+            }
+        }
+        let mut files = vec![];
+        sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let mut missing = vec![];
+        for file in files {
+            let code = std::fs::read_to_string(&file).unwrap();
+            let code = code.split("#[cfg(test)]").next().unwrap();
+            for call in ["tr(\"", "localized(\"", "i18n::text(\""] {
+                for (at, _) in code.match_indices(call) {
+                    let before = code[..at].chars().next_back().unwrap_or(' ');
+                    if before.is_alphanumeric() || before == '_' { continue }
+                    let rest = &code[at + call.len()..];
+                    let key = &rest[..rest.find('"').unwrap()];
+                    if !en.contains_key(&key.replace("\\n", "\n")) { missing.push(format!("{}: {key}", file.display())) }
+                }
+            }
+        }
+        for system in crate::systems::SYSTEMS { if system.maker == "Vários" && !en.contains_key("Vários") { missing.push("Vários".into()) } }
+        assert!(missing.is_empty(), "sem tradução: {missing:#?}");
+    }
 
     #[test]
     fn catalogues_share_keys_and_placeholder_counts() {

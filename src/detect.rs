@@ -60,7 +60,7 @@ fn ext_of(p: &Path) -> String {
 pub fn detect(path: &Path) -> Result<Detection> {
     let path = path.to_path_buf();
     if !path.exists() {
-        bail!("arquivo não encontrado: {}", path.display());
+        bail!("{}", crate::i18n::text("arquivo não encontrado: {}", &[&path.display()]));
     }
     if path.is_dir() {
         return detect_dir(&path);
@@ -68,7 +68,7 @@ pub fn detect(path: &Path) -> Result<Detection> {
     let hint = system_from_folders(&path);
     let ext = ext_of(&path);
     if NOT_GAMES.contains(&ext.as_str()) {
-        bail!("{} não é um jogo", path.display());
+        bail!("{}", crate::i18n::text("{} não é um jogo", &[&path.display()]));
     }
     let (sys, reason, content) = match ext.as_str() {
         "zip" | "7z" => detect_archive(&path, hint)?,
@@ -105,7 +105,7 @@ pub fn detect(path: &Path) -> Result<Detection> {
             if !(head.starts_with(b"RVZ\x01") || head.starts_with(b"WIA\x01"))
                 || !head.get(0x58..).is_some_and(is_gamecube_header)
             {
-                bail!("imagem compactada de GameCube não reconhecida");
+                bail!("{}", crate::i18n::tr("imagem compactada de GameCube não reconhecida"));
             }
             (System::GameCube, format!("cabeçalho .{ext} de GameCube"), Content::File(path.clone()))
         }
@@ -182,7 +182,7 @@ fn detect_dir(path: &Path) -> Result<Detection> {
     } else if has_exe {
         System::Dos
     } else {
-        bail!("pasta sem jogo reconhecível: {}", path.display())
+        bail!("{}", crate::i18n::text("pasta sem jogo reconhecível: {}", &[&path.display()]))
     };
     let content = Content::File(path.to_path_buf());
     Ok(Detection { system: sys, core: core_for(sys, path, &content), content, source: path.to_path_buf(), reason: "pasta".into() })
@@ -193,7 +193,7 @@ fn detect_dir(path: &Path) -> Result<Detection> {
 // ---------------------------------------------------------------------------
 
 fn read_head(path: &Path, max: usize) -> Result<(Vec<u8>, u64)> {
-    let mut f = File::open(path).with_context(|| format!("abrindo {}", path.display()))?;
+    let mut f = File::open(path).with_context(|| crate::i18n::text("abrindo {}", &[&path.display()]))?;
     let size = f.metadata()?.len();
     let n = (size as usize).min(max);
     let mut buf = vec![0u8; n];
@@ -389,7 +389,7 @@ fn detect_plain(path: &Path, ext: &str, hint: Option<System>) -> Result<(System,
                 if let Ok((d, size)) = read_head(path, 4096) {
                     let texty = d.iter().all(|&b| b == b'\n' || b == b'\r' || b == b'\t' || (0x20..0x7F).contains(&b) || b >= 0x80);
                     if size < 65536 && texty {
-                        bail!("{} parece texto (Markdown), não ROM", path.display());
+                        bail!("{}", crate::i18n::text("{} parece texto (Markdown), não ROM", &[&path.display()]));
                     }
                 }
             }
@@ -401,12 +401,12 @@ fn detect_plain(path: &Path, ext: &str, hint: Option<System>) -> Result<(System,
         if [b"LIVE", b"PIRS", b"CON "].iter().any(|magic| d.starts_with(*magic)) {
             // O tipo do conteúdo STFS vem após o cabeçalho. 000B0000 é um TU.
             if d.get(0x344..0x348) == Some(&[0x00, 0x0b, 0x00, 0x00]) {
-                bail!("atualização de Xbox 360 (TU)");
+                bail!("{}", crate::i18n::tr("atualização de Xbox 360 (TU)"));
             }
             return Ok((System::Xbox360, "pacote STFS".into()));
         }
         if hint == Some(System::Xbox360) {
-            bail!("pacote de Xbox 360 não reconhecido: {}", path.display());
+            bail!("{}", crate::i18n::text("pacote de Xbox 360 não reconhecido: {}", &[&path.display()]));
         }
     }
     if let Some((s, why)) = sniff_cart(&d, size) {
@@ -420,7 +420,7 @@ fn detect_plain(path: &Path, ext: &str, hint: Option<System>) -> Result<(System,
         // .rom sem assinatura: Jaguar (cartucho cru) é o caso mais comum.
         return Ok((System::Jaguar, ".rom sem assinatura".into()));
     }
-    bail!("não reconheci o sistema de {}", path.display())
+    bail!("{}", crate::i18n::text("não reconheci o sistema de {}", &[&path.display()]))
 }
 
 /// MSX vs MSX2 e GB vs GBC: a pasta desempata.
@@ -681,7 +681,7 @@ fn detect_image(path: &Path, ext: &str, hint: Option<System>) -> Result<(System,
             return Ok((System::GameCube, "cabeçalho de disco de GameCube".into()));
         }
         if ext == "gcm" || (hint == Some(System::GameCube) && head.get(0x18..0x1c) == Some(&[0x5d, 0x1c, 0x9e, 0xa3])) {
-            bail!("imagem de GameCube não reconhecida");
+            bail!("{}", crate::i18n::tr("imagem de GameCube não reconhecida"));
         }
     }
     let sync = [0x00u8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00];
@@ -708,7 +708,7 @@ fn detect_image(path: &Path, ext: &str, hint: Option<System>) -> Result<(System,
     if let Some(h) = hint {
         return Ok((h, format!("pasta ({})", h.info().id)));
     }
-    bail!("não reconheci a imagem {}", path.display())
+    bail!("{}", crate::i18n::text("não reconheci a imagem {}", &[&path.display()]))
 }
 
 // ---------------------------------------------------------------------------
@@ -806,7 +806,7 @@ fn detect_cue(path: &Path, hint: Option<System>) -> Result<(System, String)> {
     if let Some(h) = hint {
         return Ok((h, format!("cue + pasta ({})", h.info().id)));
     }
-    bail!("não reconheci o disco {}", path.display())
+    bail!("{}", crate::i18n::text("não reconheci o disco {}", &[&path.display()]))
 }
 
 // ---------------------------------------------------------------------------
@@ -819,7 +819,7 @@ fn make_tag(s: &[u8; 4]) -> u32 {
 
 fn detect_chd(path: &Path, hint: Option<System>) -> Result<(System, String)> {
     let f = BufReader::new(File::open(path)?);
-    let mut chd = chd::Chd::open(f, None).map_err(|e| anyhow!("CHD inválido: {e:?}"))?;
+    let mut chd = chd::Chd::open(f, None).map_err(|e| anyhow!(crate::i18n::text("CHD inválido: {}", &[&format_args!("{e:?}")])))?;
     let hunk_size = chd.header().hunk_size() as u64;
     let unit = chd.header().unit_bytes() as u64;
     let mut is_gd = false;
@@ -867,7 +867,7 @@ fn detect_chd(path: &Path, hint: Option<System>) -> Result<(System, String)> {
     if is_dvd {
         return Ok((System::Playstation2, "CHD DVD".into()));
     }
-    bail!("não reconheci o CHD {}", path.display())
+    bail!("{}", crate::i18n::text("não reconheci o CHD {}", &[&path.display()]))
 }
 
 // ---------------------------------------------------------------------------
@@ -878,7 +878,7 @@ fn detect_pbp(path: &Path) -> Result<(System, String)> {
     let mut f = File::open(path)?;
     let h = read_at(&mut f, 0, 40)?;
     if h.len() < 40 || &h[0..4] != b"\0PBP" {
-        bail!("PBP inválido");
+        bail!("{}", crate::i18n::tr("PBP inválido"));
     }
     let psar = u32::from_le_bytes(h[36..40].try_into().unwrap()) as u64;
     let magic = read_at(&mut f, psar, 12)?;
@@ -911,7 +911,7 @@ pub fn m3u_first(path: &Path) -> Result<PathBuf> {
         }
         return Ok(resolved);
     }
-    bail!("m3u vazio: {}", path.display())
+    bail!("{}", crate::i18n::text("m3u vazio: {}", &[&path.display()]))
 }
 
 // ---------------------------------------------------------------------------
@@ -939,7 +939,7 @@ pub fn list_archive(path: &Path) -> Result<Vec<(String, u64)>> {
                 .map_err(|e| anyhow!("7z: {e}"))?;
             Ok(a.files.iter().filter(|e| !e.is_directory && e.has_stream).map(|e| (e.name.clone(), e.size)).collect())
         }
-        _ => bail!("não é arquivo compactado"),
+        _ => bail!("{}", crate::i18n::tr("não é arquivo compactado")),
     }
 }
 
@@ -970,9 +970,9 @@ pub fn read_archive_entry(path: &Path, entry: &str, max: usize) -> Result<Vec<u8
                 Ok(true)
             })
             .map_err(|e| anyhow!("7z: {e}"))?;
-            out.ok_or_else(|| anyhow!("entrada {entry} não encontrada"))
+            out.ok_or_else(|| anyhow!(crate::i18n::text("entrada {} não encontrada", &[&entry])))
         }
-        _ => bail!("não é arquivo compactado"),
+        _ => bail!("{}", crate::i18n::tr("não é arquivo compactado")),
     }
 }
 
@@ -994,7 +994,7 @@ fn detect_archive(path: &Path, hint: Option<System>) -> Result<(System, String, 
     let names = list_archive(path)?;
     let whole = Content::File(path.to_path_buf());
     if names.is_empty() {
-        bail!("arquivo compactado vazio");
+        bail!("{}", crate::i18n::tr("arquivo compactado vazio"));
     }
     let lower: Vec<String> = names.iter().map(|(n, _)| n.replace('\\', "/").to_ascii_lowercase()).collect();
     if lower.iter().filter(|name| name.ends_with(".mod")).any(|name| {
@@ -1033,7 +1033,7 @@ fn detect_archive(path: &Path, hint: Option<System>) -> Result<(System, String, 
         }
         // Só patches/textos/imagens dentro: não é jogo.
         if lower.iter().all(|n| NOT_GAMES.contains(&ext_of(Path::new(n)).as_str())) {
-            bail!("{} não contém um jogo (só patches/textos)", path.display());
+            bail!("{}", crate::i18n::text("{} não contém um jogo (só patches/textos)", &[&path.display()]));
         }
         // Sem extensão de console: romset de arcade (FBNeo) ou NAOMI (flycast).
         let sys = match hint {
@@ -1068,5 +1068,5 @@ fn detect_archive(path: &Path, hint: Option<System>) -> Result<(System, String, 
         let content = if matches!(h, System::Arcade | System::NeoGeo | System::Amiga | System::Dos | System::Dreamcast) { whole } else { inner };
         return Ok((h, format!("arquivo + pasta ({})", h.info().id), content));
     }
-    bail!("não reconheci o conteúdo de {}", path.display())
+    bail!("{}", crate::i18n::text("não reconheci o conteúdo de {}", &[&path.display()]))
 }

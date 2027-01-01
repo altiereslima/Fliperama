@@ -107,7 +107,7 @@ impl Assets {
                 return Ok(p);
             }
         }
-        bail!("núcleo {core} não encontrado no core.bin")
+        bail!("{}", crate::i18n::text("núcleo {} não encontrado no core.bin", &[&core]))
     }
 
     /// Prepara o system dir para o sistema: extrai BIOS do pacote e, se ainda
