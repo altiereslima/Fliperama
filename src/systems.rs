@@ -25,6 +25,10 @@ pub enum System {
     Dreamcast,
     Playstation2,
     Psp,
+    NeoGeoPocket,
+    NeoGeoPocketColor,
+    PhilipsCdI,
+    GameCube,
     Amiga,
     Msx,
     Msx2,
@@ -36,6 +40,7 @@ pub enum System {
     PcEngine,
     PcEngineCd,
     Atari2600,
+    Zeebo,
 }
 
 pub struct SystemInfo {
@@ -118,6 +123,18 @@ pub static SYSTEMS: &[SystemInfo] = &[
     SystemInfo { sys: Psp, id: "psp", name: "PSP", maker: "Sony", year: 2004, core: "ppsspp",
         exts: &["iso", "cso", "pbp", "chd", "elf", "prx"], folders: &["psp"],
         color: [40, 40, 48], color2: [120, 120, 140], primary: true },
+    SystemInfo { sys: NeoGeoPocket, id: "ngp", name: "Neo Geo Pocket", maker: "SNK", year: 1998, core: "mednafen_ngp",
+        exts: &["ngp", "zip", "7z"], folders: &["ngp", "neo geo pocket"],
+        color: [127, 124, 166], color2: [43, 40, 67], primary: true },
+    SystemInfo { sys: NeoGeoPocketColor, id: "ngpc", name: "Neo Geo Pocket Color", maker: "SNK", year: 1999, core: "mednafen_ngp",
+        exts: &["ngc", "ngpc", "npc", "zip", "7z"], folders: &["ngpc", "neo geo pocket color"],
+        color: [37, 116, 215], color2: [14, 40, 91], primary: true },
+    SystemInfo { sys: PhilipsCdI, id: "cdi", name: "Philips CD-i", maker: "Philips", year: 1991, core: "same_cdi",
+        exts: &["chd", "iso", "cue"], folders: &["cdi", "cd-i", "philips cd-i"],
+        color: [95, 105, 108], color2: [32, 40, 42], primary: true },
+    SystemInfo { sys: GameCube, id: "gamecube", name: "GameCube", maker: "Nintendo", year: 2001, core: "dolphin",
+        exts: &["iso", "gcm", "rvz", "gcz", "wia"], folders: &["gamecube", "game cube", "gc"],
+        color: [99, 65, 181], color2: [34, 18, 73], primary: true },
     SystemInfo { sys: Amiga, id: "amiga", name: "Amiga", maker: "Commodore", year: 1985, core: "puae",
         exts: &["adf", "adz", "dms", "fdi", "ipf", "hdf", "hdz", "lha", "lzh", "slave", "info", "cue", "iso", "chd", "m3u", "zip", "7z"],
         folders: &["amiga", "amiga500", "amiga1200", "amiga600", "amigacd32", "amigacdtv", "cd32", "amiga_whd_games", "floppies", "cd-roms"],
@@ -154,6 +171,9 @@ pub static SYSTEMS: &[SystemInfo] = &[
     SystemInfo { sys: Xbox360, id: "xbox360", name: "Xbox 360", maker: "Microsoft", year: 2005, core: "xbox360",
         exts: &["iso", "xex", "zar", "m3u", ""], folders: &["xbox360", "xbox 360"],
         color: [108, 157, 36], color2: [37, 55, 14], primary: false },
+    SystemInfo { sys: Zeebo, id: "zeebo", name: "Zeebo", maker: "TecToy", year: 2009, core: "zeebx",
+        exts: &["zip", "7z", "mod"], folders: &["zeebo"],
+        color: [25, 134, 177], color2: [10, 38, 66], primary: false },
 ];
 
 impl System {

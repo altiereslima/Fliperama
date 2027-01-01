@@ -64,26 +64,41 @@ impl Library {
                     }
                 }
                 let queue = std::sync::Arc::new(parking_lot::Mutex::new(plan.into_iter().collect::<std::collections::VecDeque<_>>()));
-                let results = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
                 let workers: Vec<_> = (0..6)
                     .map(|_| {
                         let q = queue.clone();
-                        let res = results.clone();
                         let tx = tx.clone();
-                        std::thread::spawn(move || loop {
-                            let Some((sys, dirs)) = q.lock().pop_front() else { break };
-                            let games = scan_system(sys, &dirs);
-                            let _ = tx.send(Msg::System(sys, games.clone()));
-                            res.lock().push((sys, games));
+                        std::thread::spawn(move || {
+                            let mut scans = Vec::new();
+                            loop {
+                                let Some((sys, dirs)) = q.lock().pop_front() else { break };
+                                let (games, redirected) = scan_system(sys, &dirs);
+                                let _ = tx.send(Msg::System(sys, games.clone()));
+                                scans.push((sys, games, redirected));
+                            }
+                            scans
                         })
                     })
                     .collect();
-                for w in workers {
-                    let _ = w.join();
+                let mut results = Vec::new();
+                let mut redirected = HashMap::<System, Vec<Game>>::new();
+                for (sys, games, other) in workers.into_iter().filter_map(|worker| worker.join().ok()).flatten() {
+                    results.push((sys, games));
+                    for (destination, game) in other {
+                        redirected.entry(destination).or_default().push(game);
+                    }
+                }
+                for (sys, games) in &mut results {
+                    if let Some(other) = redirected.remove(sys) {
+                        let mut seen: HashSet<_> = games.iter().map(|game| game.path.clone()).collect();
+                        games.extend(other.into_iter().filter(|game| seen.insert(game.path.clone())));
+                        sort_games(games);
+                        let _ = tx.send(Msg::System(*sys, games.clone()));
+                    }
                 }
                 log::info!("biblioteca varrida em {:.0} ms", t0.elapsed().as_secs_f64() * 1000.0);
                 let _ = tx.send(Msg::Done);
-                save_cache(&results.lock());
+                save_cache(&results);
             })
             .ok();
     }
@@ -118,6 +133,12 @@ impl Library {
     pub fn find(&self, p: &Path) -> Option<&Game> {
         self.systems.values().flat_map(|v| v.iter()).find(|g| g.path == p)
     }
+
+    pub fn refresh_catalog_game(&mut self, system: System, path: &Path) {
+        if let Some(game) = self.systems.get_mut(&system).and_then(|games| games.iter_mut().find(|game| game.path == path)) {
+            apply_catalog(game, system, &crate::paths::data_dir().join("catalogo"));
+        }
+    }
 }
 
 // ---- cache da biblioteca (abre o menu já com todos os jogos) ----
@@ -126,13 +147,15 @@ fn cache_path() -> PathBuf {
     crate::paths::cache_dir().join("biblioteca.bin")
 }
 
+const CACHE_MAGIC: &[u8; 8] = b"FLPLIB3\0";
+
 fn put(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(&(s.len() as u32).to_le_bytes());
     out.extend_from_slice(s.as_bytes());
 }
 
 fn save_cache(list: &[(System, Vec<Game>)]) {
-    let mut out = b"FLPLIB2\0".to_vec();
+    let mut out = CACHE_MAGIC.to_vec();
     out.extend_from_slice(&(list.len() as u32).to_le_bytes());
     for (s, games) in list {
         put(&mut out, s.info().id);
@@ -159,7 +182,7 @@ fn save_cache(list: &[(System, Vec<Game>)]) {
 
 fn load_cache() -> Option<Vec<(System, Vec<Game>)>> {
     let d = std::fs::read(cache_path()).ok()?;
-    if d.len() < 12 || &d[..8] != b"FLPLIB2\0" {
+    if d.len() < 12 || &d[..8] != CACHE_MAGIC {
         return None;
     }
     let mut p = 8usize;
@@ -240,9 +263,10 @@ const SKIP_DIRS: &[&str] = &[
     "saves", "save", "system", "bios", "cheats", "config", "screenshots", "titles", "wheel", "thumbnails",
 ];
 
-fn scan_system(sys: System, dirs: &[PathBuf]) -> Vec<Game> {
+fn scan_system(sys: System, dirs: &[PathBuf]) -> (Vec<Game>, Vec<(System, Game)>) {
     let info = sys.info();
     let mut games: Vec<Game> = Vec::new();
+    let mut redirected = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
     for d in dirs {
         let meta = read_gamelist(d);
@@ -331,29 +355,46 @@ fn scan_system(sys: System, dirs: &[PathBuf]) -> Vec<Game> {
         }
     }
     let media_root = crate::paths::data_dir().join("catalogo");
-    if media_root.join(info.id).is_dir() {
-        for game in &mut games {
-            let dir = crate::scrape::media_dir(&media_root, sys, &game.path);
-            let files = crate::scrape::ARTWORKS.map(|(_, file, _)| {
-                let path = dir.join(file);
-                path.is_file().then_some(path)
-            });
-            let [cover, snapshot, title_art] = files;
-            if game.image.as_ref().is_none_or(|file| !file.is_file()) {
-                game.image = cover;
-            }
-            game.artwork = [snapshot, title_art];
-            let metadata = crate::scrape::metadata(&dir);
-            for (current, found) in [
-                (&mut game.year, metadata.year), (&mut game.developer, metadata.developer),
-                (&mut game.genre, metadata.genre), (&mut game.players, metadata.players),
-            ] {
-                if current.is_empty() { *current = found; }
+    let has_catalog = media_root.join(info.id).is_dir();
+    games.retain_mut(|game| {
+        // CHD é um contêiner usado por vários consoles. Use a mesma detecção da abertura.
+        if game.path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("chd")) {
+            if let Ok(disc) = crate::detect::detect(&game.path) {
+                if disc.system != sys {
+                    if media_root.join(disc.system.info().id).is_dir() {
+                        apply_catalog(game, disc.system, &media_root);
+                    }
+                    redirected.push((disc.system, std::mem::take(game)));
+                    return false;
+                }
             }
         }
-    }
+        if has_catalog {
+            apply_catalog(game, sys, &media_root);
+        }
+        true
+    });
     sort_games(&mut games);
-    games
+    (games, redirected)
+}
+
+fn apply_catalog(game: &mut Game, system: System, media_root: &Path) {
+    let dir = crate::scrape::media_dir(media_root, system, &game.path);
+    let [cover, snapshot, title_art] = crate::scrape::ARTWORKS.map(|(_, file, _)| {
+        let path = dir.join(file);
+        path.is_file().then_some(path)
+    });
+    if game.image.as_ref().is_none_or(|file| !file.is_file()) {
+        game.image = cover;
+    }
+    game.artwork = [snapshot, title_art];
+    let metadata = crate::scrape::metadata(&dir);
+    for (current, found) in [
+        (&mut game.year, metadata.year), (&mut game.developer, metadata.developer),
+        (&mut game.genre, metadata.genre), (&mut game.players, metadata.players),
+    ] {
+        if current.trim().is_empty() { *current = found; }
+    }
 }
 
 fn alphabetical_title(title: &str) -> &str {
@@ -365,7 +406,7 @@ fn alphabetical_title(title: &str) -> &str {
     }
 }
 
-fn title_group(title: &str) -> Option<char> {
+pub(super) fn title_group(title: &str) -> Option<char> {
     alphabetical_title(title).chars().next()
         .filter(|initial| initial.is_alphabetic())
         .and_then(|initial| initial.to_lowercase().next())
@@ -609,6 +650,13 @@ pub struct Images {
     order: Vec<PathBuf>,
 }
 
+fn read_artwork(path: &Path) -> Option<egui::ColorImage> {
+    let image = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    let image = if image.width() > 640 || image.height() > 640 { image.thumbnail(640, 640) } else { image };
+    let rgba = image.to_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
+}
+
 impl Images {
     pub fn new() -> Images {
         let (tx, rx_req) = unbounded::<PathBuf>();
@@ -620,12 +668,8 @@ impl Images {
                 .name(format!("imagens-{i}"))
                 .spawn(move || {
                     while let Ok(p) = rx_req.recv() {
-                        let img = image::open(&p).ok().map(|i| {
-                            let i = if i.width() > 640 || i.height() > 640 { i.thumbnail(640, 640) } else { i };
-                            let rgba = i.to_rgba8();
-                            egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw())
-                        });
-                        let _ = tx_res.send((p, img));
+                        let image = read_artwork(&p);
+                        let _ = tx_res.send((p, image));
                     }
                 })
                 .ok();
@@ -655,5 +699,22 @@ impl Images {
             let _ = self.tx.send(p.to_path_buf());
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod artwork_tests {
+    use super::*;
+
+    #[test]
+    fn reads_png_artwork_named_as_jpeg() {
+        let path = std::env::temp_dir().join(format!("fliperama-artwork-{}.jpg", std::process::id()));
+        let expected = image::RgbImage::from_pixel(2, 1, image::Rgb([23, 108, 194]));
+        expected.save_with_format(&path, image::ImageFormat::Png).unwrap();
+        let actual = read_artwork(&path);
+        std::fs::remove_file(path).unwrap();
+        let actual = actual.expect("a extensão diverge, mas os dados são PNG");
+        assert_eq!(actual.size, [2, 1]);
+        assert_eq!(actual.pixels[0], egui::Color32::from_rgb(23, 108, 194));
     }
 }

@@ -2,6 +2,7 @@
 
 use crate::assets::Assets;
 use crate::audio::AudioOut;
+use crate::capture::{self, Resolution};
 use crate::config::Config;
 use crate::detect::{self, Detection};
 use crate::gfx::Video;
@@ -21,9 +22,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::PhysicalKey;
+use winit::keyboard::{KeyCode, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 pub enum Mode {
@@ -32,9 +33,16 @@ pub enum Mode {
     Bench(Vec<PathBuf>, BenchOpts),
     /// Captura oculta da interface (verificação visual): pasta de saída + roteiro.
     Shot(PathBuf, Vec<String>),
+    /// Prova do filtro Pixel AA contra as referências do Theme Hospital, numa
+    /// janela oculta: pasta das referências + pasta de saída.
+    PixelAaCheck(PathBuf, PathBuf),
 }
 
-/// Roteiro de captura: `nav:Down`, `pad:Start`, `wait:N`, `shot:nome`, `launch:caminho`, `run:N`, `fps`.
+/// Resultado do `--teste-pixel-aa` (verdadeiro se tudo bateu).
+pub static PIXEL_AA_CHECK_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Roteiro de captura: `nav:Down`, `pad:Start`, `wait:N`, `shot:nome`, `raw:nome`, `native:nome`,
+/// `launch:caminho`, `run:N`, `fps`.
 pub struct ShotState {
     dir: PathBuf,
     script: std::collections::VecDeque<String>,
@@ -43,6 +51,12 @@ pub struct ShotState {
     fbo: glow::Framebuffer,
     w: u32,
     h: u32,
+}
+
+enum ShotCapture {
+    Composed(String),
+    Raw(String),
+    Native(String),
 }
 
 #[derive(Clone, Copy)]
@@ -78,6 +92,7 @@ pub struct Session {
     pub det: Detection,
     pub started: Instant,
     pub paused: bool,
+    pending_capture: Option<Resolution>,
     pub last_sram: Instant,
     pub deadline: Instant,
     pub fps_counter: (Instant, u64, f64),
@@ -112,14 +127,19 @@ pub struct App {
     pub shot: Option<ShotState>,
     /// Ponteiro do mouse visível (escondido durante o jogo).
     cursor_shown: bool,
+    mouse_active: bool,
+    fast_forward_held: bool,
+    print_screen_held: bool,
 }
 
 impl App {
     pub fn new(mode: Mode) -> App {
         let mut config = Config::load();
         crate::i18n::set_language(config.language);
-        config.read_only = matches!(mode, Mode::Shot(..) | Mode::Bench(..));
-        config.create_roms_folders();
+        config.read_only = matches!(mode, Mode::Shot(..) | Mode::Bench(..) | Mode::PixelAaCheck(..));
+        if !config.read_only {
+            crate::paths::create_roms_folders();
+        }
         App {
             mode,
             gl: None,
@@ -135,11 +155,53 @@ impl App {
             last_launch: LaunchTimes::default(),
             shot: None,
             cursor_shown: true,
+            mouse_active: true,
+            fast_forward_held: false,
+            print_screen_held: false,
         }
     }
 
+    fn save_screenshot(session: &Session, resolution: Resolution) -> String {
+        let root = paths::exe_dir().join("Screenshots");
+        let [width, height] = resolution.size(&session.rt.video);
+        let label = format!("{width}x{height} - {}", session.det.title());
+        match capture::save(session, &root, &label, resolution) {
+            Ok(path) => {
+                log::info!("captura de tela salva em {}", path.display());
+                crate::i18n::text("Captura salva · {} × {}", &[&width, &height])
+            }
+            Err(error) => {
+                log::warn!("falha na captura de tela: {error:#}");
+                crate::i18n::tr("Não foi possível salvar a captura de tela").into()
+            }
+        }
+    }
+
+    fn handle_key(&mut self, code: KeyCode, pressed: bool) {
+        if code == KeyCode::F8 && self.session.is_some() {
+            if pressed {
+                self.handle_action(ui::Action::CaptureScreen);
+            }
+            return;
+        }
+        if code == KeyCode::F11 && pressed {
+            self.handle_action(ui::Action::ToggleFullscreen);
+        }
+        if code == KeyCode::Space {
+            if !pressed {
+                self.fast_forward_held = false;
+            } else if self.session.as_ref().is_some_and(|s| !s.paused)
+                && !self.ui.as_ref().is_some_and(ui::Ui::overlay_open)
+            {
+                self.fast_forward_held = true;
+                return;
+            }
+        }
+        self.input.on_key(code, pressed);
+    }
+
     fn is_bench(&self) -> bool {
-        matches!(self.mode, Mode::Bench(..) | Mode::Shot(..))
+        matches!(self.mode, Mode::Bench(..) | Mode::Shot(..) | Mode::PixelAaCheck(..))
     }
 
     fn create_window(&mut self, el: &ActiveEventLoop) -> Result<()> {
@@ -211,7 +273,6 @@ impl App {
         }
         if !bench {
             window.set_visible(true);
-            window.set_cursor_visible(false);
         }
         // egui
         let ctx = egui::Context::default();
@@ -227,14 +288,17 @@ impl App {
         if let Some(g) = &mut self.gl {
             if g.swap != n {
                 let si = if n == 0 { SwapInterval::DontWait } else { SwapInterval::Wait(NonZeroU32::new(n).unwrap()) };
-                let _ = g.ctx.surface.set_swap_interval(&g.ctx.main, si);
-                g.swap = n;
+                match g.ctx.surface.set_swap_interval(&g.ctx.main, si) {
+                    Ok(()) => g.swap = n,
+                    Err(e) => log::warn!("VSync ({n}): {e}"),
+                }
             }
         }
     }
 
     /// Abre um jogo: detecta o sistema, prepara núcleo/BIOS e carrega.
     pub fn launch(&mut self, path: &std::path::Path) -> Result<()> {
+        self.fast_forward_held = false;
         self.session = None; // descarrega anterior
         let bench = self.is_bench();
         let t0 = Instant::now();
@@ -262,6 +326,7 @@ impl App {
         }
         video.filter = self.config.filter_for(det.system.info().id);
         video.scaling = self.config.scaling;
+        video.framing = self.config.framing_for(&det.source);
         let t_video = t0.elapsed();
         let audio = if bench {
             AudioOut::null()
@@ -271,6 +336,9 @@ impl App {
             a
         };
         let display = gls.display.clone();
+        if det.core == "xbox360" {
+            crate::edge::Config::open()?.prepare()?;
+        }
         let params = LoadParams {
             core_path,
             core_name: det.core,
@@ -293,7 +361,7 @@ impl App {
         // 2D: analógico também move o direcional
         self.input.stick_to_dpad = !matches!(
             det.system,
-            crate::systems::System::N64 | crate::systems::System::Playstation | crate::systems::System::Playstation2 | crate::systems::System::Psp | crate::systems::System::Dreamcast | crate::systems::System::Saturn | crate::systems::System::Xbox360
+            crate::systems::System::N64 | crate::systems::System::Playstation | crate::systems::System::Playstation2 | crate::systems::System::Psp | crate::systems::System::Dreamcast | crate::systems::System::Saturn | crate::systems::System::Xbox360 | crate::systems::System::GameCube | crate::systems::System::Zeebo
         );
         let fps = rt.fps();
         let remap = self.config.remap_for(det.system.info().id);
@@ -303,6 +371,7 @@ impl App {
             det,
             started: t0,
             paused: false,
+            pending_capture: None,
             last_sram: Instant::now(),
             deadline: Instant::now(),
             fps_counter: (Instant::now(), 0, fps),
@@ -318,19 +387,18 @@ impl App {
         Ok(())
     }
 
-    /// Escolhe sincronização: vsync quando a tela bate com o fps do núcleo
-    /// (ou é múltiplo), senão temporizador.
+    /// Mantém a apresentação sincronizada mesmo com taxas não múltiplas.
     fn update_pacing(&mut self) {
         let Some(s) = &self.session else { return };
         let fps = s.rt.fps() as f32;
         let hz = self.refresh_hz.max(30.0);
-        let k = (hz / fps).round().max(1.0);
-        let swap = if self.config.vsync && ((hz / k) - fps).abs() / fps < 0.02 { k as u32 } else { 0 };
+        let swap = presentation_interval(self.config.vsync, hz, fps);
         self.set_swap(swap);
         log::info!("ritmo: tela {hz:.2} Hz, núcleo {fps:.3} fps -> swap interval {swap}");
     }
 
     pub fn end_session(&mut self) {
+        self.fast_forward_held = false;
         let read_only = self.config.read_only;
         if let Some(s) = self.session.take().filter(|_| !read_only) {
             let secs = s.started.elapsed().as_secs();
@@ -448,7 +516,9 @@ impl App {
     // -----------------------------------------------------------------------
 
     fn frame(&mut self) {
-        self.input.poll();
+        if self.input.poll() {
+            self.mouse_active = false;
+        }
         let mut navs = self.input.drain_nav();
         let take_shot = self.step_script(&mut navs);
         let Some(gls) = &self.gl else { return };
@@ -462,8 +532,7 @@ impl App {
             s.rt.video.target_fbo = target;
         }
 
-        // Mouse: escondido enquanto há um jogo aberto
-        let want_cursor = self.session.is_none();
+        let want_cursor = self.session.is_none() && self.mouse_active;
         if want_cursor != self.cursor_shown {
             gls.window.set_cursor_visible(want_cursor);
             self.cursor_shown = want_cursor;
@@ -479,17 +548,25 @@ impl App {
                 }
                 s.rt.audio.clear();
             }
-            if !overlay_open && !s.paused {
+            let paused = overlay_open || s.paused;
+            if paused {
+                self.fast_forward_held = false;
+            }
+            s.rt.set_frontend_paused(paused);
+            s.rt.set_fast_forward(self.fast_forward_held);
+            if !paused {
                 for p in 0..crate::input::MAX_PORTS {
                     s.rt.pads[p] = self.input.pad(p, &s.remap, &s.stick_remap);
                 }
                 if let Some(sh) = &self.shot {
                     s.rt.pads[0].buttons |= sh.pad_buttons;
                 }
-                s.rt.run_frame();
-                if s.rt.shutdown {
-                    self.quit_game_requested();
-                    return;
+                for _ in 0..s.rt.frames_per_update() {
+                    s.rt.run_frame();
+                    if s.rt.shutdown {
+                        self.quit_game_requested();
+                        return;
+                    }
                 }
                 if s.last_sram.elapsed() > Duration::from_secs(5) {
                     s.rt.save_sram();
@@ -507,6 +584,13 @@ impl App {
                 s.rt.geometry_changed = false;
             }
             unsafe { s.rt.video.draw(vw, vh) };
+            // O quadro apresentado já inclui filtro e enquadramento. A interface vem depois.
+            if let Some(resolution) = s.pending_capture.take() {
+                let message = Self::save_screenshot(s, resolution);
+                if let Some(ui) = &mut self.ui {
+                    ui.toast(message);
+                }
+            }
         } else {
             unsafe {
                 use glow::HasContext;
@@ -525,7 +609,7 @@ impl App {
             let session = &mut self.session;
             let config = &mut self.config;
             let input_dev = &self.input;
-            let out = eg.ctx.run_ui(input, |ctxui| {
+            let mut out = eg.ctx.run_ui(input, |ctxui| {
                 if let Some(u) = ui_state {
                     // Um erro numa tela não pode travar nem fechar o app:
                     // registra no log e volta ao Início.
@@ -539,6 +623,9 @@ impl App {
                     }
                 }
             });
+            if !want_cursor {
+                out.platform_output.cursor_icon = egui::CursorIcon::None;
+            }
             eg.state.handle_platform_output(&g.window, out.platform_output);
             let prims = eg.ctx.tessellate(out.shapes, out.pixels_per_point);
             let mut td = out.textures_delta;
@@ -548,8 +635,11 @@ impl App {
             }
             eg.painter.paint_and_update_textures([vw, vh], out.pixels_per_point, &prims, &mut td);
         }
-        if let Some(name) = take_shot {
-            self.save_shot(&name);
+        match take_shot {
+            Some(ShotCapture::Composed(name)) => self.save_shot(&name),
+            Some(ShotCapture::Raw(name)) => self.save_raw_shot(&name),
+            Some(ShotCapture::Native(name)) => self.save_native_shot(&name),
+            None => {}
         }
         if let Some(g) = &self.gl {
             let _ = g.ctx.surface.swap_buffers(&g.ctx.main);
@@ -557,22 +647,23 @@ impl App {
         for a in actions {
             self.handle_action(a);
         }
-        // Temporizador quando não há vsync compatível
-        if let (Some(s), Some(g)) = (&mut self.session, &self.gl) {
-            if g.swap == 0 && !overlay_open {
+        // O driver pode apresentar mais cedo que o intervalo de VSync solicitado.
+        // A emulação segue o relógio do núcleo em qualquer taxa de atualização.
+        if let Some(s) = &mut self.session {
+            if overlay_open || s.paused {
+                s.deadline = Instant::now();
+            } else if self.shot.is_none() {
                 let frame = Duration::from_secs_f64(1.0 / s.rt.fps());
                 let now = Instant::now();
-                if s.deadline + frame < now {
-                    s.deadline = now;
-                }
-                s.deadline += frame;
+                let next = s.deadline + frame;
+                s.deadline = if next + frame < now { now } else { next };
                 sleep_until(s.deadline);
             }
         }
     }
 
-    /// Avança o roteiro de captura (modo --shot). Retorna o nome da captura a salvar.
-    fn step_script(&mut self, navs: &mut Vec<Nav>) -> Option<String> {
+    /// Avança o roteiro de captura do modo --shot.
+    fn step_script(&mut self, navs: &mut Vec<Nav>) -> Option<ShotCapture> {
         let sh = self.shot.as_mut()?;
         navs.clear();
         // simula 60 fps para as animações terminarem como na tela real
@@ -589,7 +680,9 @@ impl App {
         let (k, v) = cmd.split_once(':').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((cmd.clone(), String::new()));
         match k.as_str() {
             "wait" => sh.wait = v.parse().unwrap_or(10),
-            "shot" => return Some(v),
+            "shot" => return Some(ShotCapture::Composed(v)),
+            "raw" => return Some(ShotCapture::Raw(v)),
+            "native" => return Some(ShotCapture::Native(v)),
             "pad" => {
                 use crate::libretro::ffi::*;
                 let button = match v.as_str() {
@@ -658,23 +751,34 @@ impl App {
     fn save_shot(&self, name: &str) {
         let (Some(sh), Some(g)) = (&self.shot, &self.gl) else { return };
         unsafe {
-            use glow::HasContext;
-            let mut px = vec![0u8; (sh.w * sh.h * 4) as usize];
-            g.gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(sh.fbo));
-            g.gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
-            g.gl.read_pixels(0, 0, sh.w as i32, sh.h as i32, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px)));
-            g.gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
-            let row = (sh.w * 4) as usize;
-            let mut flipped = vec![0u8; px.len()];
-            for y in 0..sh.h as usize {
-                flipped[y * row..(y + 1) * row].copy_from_slice(&px[(sh.h as usize - 1 - y) * row..(sh.h as usize - y) * row]);
-            }
-            for p in flipped.chunks_exact_mut(4) {
-                p[3] = 255;
-            }
+            let Some(pixels) = crate::gfx::read_screen(&g.gl, Some(sh.fbo), sh.w, sh.h) else { return };
             let path = sh.dir.join(format!("{name}.png"));
-            crate::ui::overlay::save_png(&path, sh.w, sh.h, flipped);
-            println!("captura: {}", path.display());
+            crate::ui::overlay::save_png(&path, sh.w, sh.h, pixels);
+            if let Some(s) = &self.session {
+                let video = &s.rt.video;
+                println!("captura: {} (quadro do núcleo: {}x{})", path.display(), video.frame_w, video.frame_h);
+            } else {
+                println!("captura: {}", path.display());
+            }
+        }
+    }
+
+    fn save_raw_shot(&self, name: &str) {
+        let (Some(sh), Some(session)) = (&self.shot, &self.session) else { return };
+        let Some((width, height, pixels)) = (unsafe { session.rt.video.capture_native() }) else {
+            log::warn!("captura sem filtro indisponível: {name}");
+            return;
+        };
+        let path = sh.dir.join(format!("{name}.png"));
+        crate::ui::overlay::save_png(&path, width, height, pixels);
+        println!("captura sem filtro: {} ({width}x{height})", path.display());
+    }
+
+    fn save_native_shot(&self, name: &str) {
+        let (Some(sh), Some(session)) = (&self.shot, &self.session) else { return };
+        match capture::save(session, &sh.dir, name, Resolution::Native) {
+            Ok(path) => println!("captura nativa: {}", path.display()),
+            Err(error) => log::warn!("falha na captura nativa: {error:#}"),
         }
     }
 
@@ -701,10 +805,38 @@ impl App {
                 }
             }
             ui::Action::CloseGame => self.quit_game_requested(),
+            ui::Action::CaptureScreen => {
+                if let Some(session) = &mut self.session {
+                    session.pending_capture = Some(self.config.capture_resolution);
+                }
+            }
+            ui::Action::OpenCoreConfig => {
+                if let Some(s) = &self.session {
+                    if let Err(error) = open_native_core_config(&s.det) {
+                        log::warn!("falha ao abrir a configuração do núcleo: {error}");
+                        if let Some(u) = &mut self.ui {
+                            u.toast(crate::i18n::tr("Arquivo de configuração indisponível"));
+                        }
+                    }
+                }
+            }
+            ui::Action::XboxManage(game, update, reply) => {
+                match self.assets.core_path("xbox360").and_then(|core| crate::xbox_content::helper(&core)) {
+                    Ok(helper) => {
+                        std::thread::spawn(move || {
+                            let result = crate::xbox_content::request(&helper, &game, update.as_deref());
+                            let _ = reply.send(result);
+                        });
+                    }
+                    Err(error) => { let _ = reply.send(Err(error)); }
+                }
+            }
             ui::Action::Quit => self.quit = true,
             ui::Action::SaveConfig => self.config.save(),
             ui::Action::ToggleFullscreen => {
-                if let Some(g) = &self.gl {
+                if self.shot.is_some() {
+                    self.config.fullscreen = !self.config.fullscreen;
+                } else if let Some(g) = &self.gl {
                     let fs = g.window.fullscreen().is_some();
                     g.window.set_fullscreen(if fs { None } else { Some(Fullscreen::Borderless(None)) });
                     self.config.fullscreen = !fs;
@@ -714,6 +846,23 @@ impl App {
             ui::Action::Repace => self.update_pacing(),
         }
     }
+}
+
+fn presentation_interval(vsync: bool, hz: f32, fps: f32) -> u32 {
+    if !vsync {
+        return 0;
+    }
+    let k = (hz / fps).round().max(1.0);
+    if ((hz / k) - fps).abs() / fps < 0.02 { k as u32 } else { 1 }
+}
+
+#[test]
+fn vsync_keeps_non_multiple_refresh_rates_synchronized() {
+    assert!(crate::config::Config::default().vsync);
+    assert_eq!(presentation_interval(true, 120., 60.), 2);
+    assert_eq!(presentation_interval(true, 144., 60.), 1);
+    assert_eq!(presentation_interval(true, 60., 50.), 1);
+    assert_eq!(presentation_interval(false, 60., 60.), 0);
 }
 
 pub struct BenchResult {
@@ -745,6 +894,27 @@ fn save_dir_for(det: &Detection) -> PathBuf {
         }
     }
     paths::saves_dir(det.system.storage_id())
+}
+
+fn open_native_core_config(det: &Detection) -> std::io::Result<()> {
+    let root = save_dir_for(det);
+    let path = match det.core {
+        "xbox" => {
+            let dir = root.join("xbox");
+            std::fs::create_dir_all(&dir)?;
+            let path = dir.join("xbased.ini");
+            std::fs::OpenOptions::new().append(true).create(true).open(&path)?;
+            path
+        }
+        "xbox360" => {
+            let path = root.join("xbox360").join("xenia-edge.config.toml");
+            std::fs::metadata(&path)?;
+            path
+        }
+        _ => return Ok(()),
+    };
+    std::process::Command::new("notepad.exe").arg(path).spawn()?;
+    Ok(())
 }
 
 /// O quadro tem conteúdo visível (não é tela preta/uniforme)?
@@ -819,6 +989,17 @@ impl ApplicationHandler for App {
             Mode::Launcher => {
                 self.ui = Some(ui::Ui::new(&self.config, false));
             }
+            Mode::PixelAaCheck(refs, out) => {
+                if let Some(g) = &self.gl {
+                    match crate::pixel_aa::check::run(&g.gl, &refs, &out) {
+                        Ok(ok) => PIXEL_AA_CHECK_OK.store(ok, std::sync::atomic::Ordering::SeqCst),
+                        Err(e) => eprintln!("ERRO: {e}"),
+                    }
+                }
+                self.bench_done = true;
+                el.exit();
+                return;
+            }
             Mode::Shot(dir, script) => {
                 let _ = std::fs::create_dir_all(&dir);
                 let (w, h) = (1920u32, 1080u32);
@@ -858,14 +1039,22 @@ impl ApplicationHandler for App {
                     }
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => {
-                if let PhysicalKey::Code(code) = event.physical_key {
-                    let pressed = event.state == ElementState::Pressed;
-                    if pressed && !event.repeat && code == winit::keyboard::KeyCode::F11 {
-                        self.handle_action(ui::Action::ToggleFullscreen);
+            WindowEvent::Focused(false) => {
+                self.fast_forward_held = false;
+                self.print_screen_held = false;
+            }
+            WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
+                let pressed = event.state == ElementState::Pressed;
+                if event.physical_key == KeyCode::PrintScreen || event.logical_key == NamedKey::PrintScreen {
+                    // O Windows pode entregar apenas a soltura de Print Screen.
+                    let already_captured = self.print_screen_held;
+                    self.print_screen_held = pressed;
+                    if !is_synthetic && !event.repeat && !already_captured {
+                        self.handle_action(ui::Action::CaptureScreen);
                     }
-                    if !event.repeat || !pressed {
-                        self.input.on_key(code, pressed);
+                } else if let PhysicalKey::Code(code) = event.physical_key {
+                    if !pressed || (!event.repeat && !(is_synthetic && matches!(code, KeyCode::Space | KeyCode::F8))) {
+                        self.handle_key(code, pressed);
                     }
                 }
             }
@@ -878,8 +1067,19 @@ impl ApplicationHandler for App {
                     self.handle_action(ui::Action::Launch(p));
                 }
             }
+            WindowEvent::MouseInput { state: ElementState::Pressed, .. } => {
+                self.mouse_active = true;
+            }
             WindowEvent::RedrawRequested => {}
             _ => {}
+        }
+    }
+
+    fn device_event(&mut self, _el: &ActiveEventLoop, _id: DeviceId, event: DeviceEvent) {
+        if let DeviceEvent::MouseMotion { delta: (x, y) } = event {
+            if x != 0.0 || y != 0.0 {
+                self.mouse_active = true;
+            }
         }
     }
 

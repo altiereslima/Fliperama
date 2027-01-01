@@ -24,7 +24,7 @@ pub struct Target {
     pub system: System,
     pub path: PathBuf,
     pub name: String,
-    pub cover: Option<PathBuf>,
+    pub missing: Selection,
 }
 
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -41,6 +41,24 @@ pub const ARTWORKS: [(&str, &str, &str); 3] = [
     ("Named_Snaps", "captura.png", "Captura de jogo"),
     ("Named_Titles", "titulo.png", "Tela de título"),
 ];
+
+const FIELDS: [(&str, &str, &str); 4] = [
+    ("releaseyear", "releaseyear", "Ano"),
+    ("developer", "developer", "Desenvolvedora"),
+    ("genre", "genre", "Gênero"),
+    ("maxusers", "users", "Número de jogadores"),
+];
+
+pub const ITEM_COUNT: usize = ARTWORKS.len() + FIELDS.len();
+pub type Selection = [bool; ITEM_COUNT];
+
+pub fn label(index: usize) -> &'static str {
+    ARTWORKS.iter().chain(&FIELDS).nth(index).unwrap().2
+}
+
+pub fn supports(system: System) -> bool {
+    pack(system).is_some()
+}
 
 pub fn media_dir(root: &Path, system: System, path: &Path) -> PathBuf {
     let name: String = crate::paths::safe_name(&crate::paths::file_stem(path)).chars().take(65).collect();
@@ -61,14 +79,21 @@ pub struct Progress {
     pub total: usize,
     pub updated: usize,
     pub errors: usize,
+    pub unchanged: usize,
     pub done: bool,
     pub cancelled: bool,
 }
 
 pub struct Job {
     pub progress: Progress,
-    rx: Receiver<Progress>,
+    pub current: Option<String>,
+    rx: Receiver<Update>,
     cancel: Arc<AtomicBool>,
+}
+
+enum Update {
+    Checking(Option<String>),
+    Progress(Progress),
 }
 
 impl Job {
@@ -76,7 +101,7 @@ impl Job {
         let mut paths = HashSet::new();
         let targets: Vec<_> = targets.into_iter()
             .filter(|item| paths.insert((item.system, item.path.clone())))
-            .filter(|item| pack(item.system).is_some())
+            .filter(|item| supports(item.system) && item.missing.contains(&true))
             .collect();
         let progress = Progress { total: targets.len(), ..Progress::default() };
         let (tx, rx) = unbounded();
@@ -85,7 +110,7 @@ impl Job {
         std::thread::Builder::new().name("catalogo".into()).spawn(move || {
             run(targets, progress, tx, &flag);
         })?;
-        Ok(Self { progress, rx, cancel })
+        Ok(Self { progress, current: None, rx, cancel })
     }
 
     pub fn cancel(&self) {
@@ -94,7 +119,10 @@ impl Job {
 
     pub fn poll(&mut self) {
         while let Ok(update) = self.rx.try_recv() {
-            self.progress = update;
+            match update {
+                Update::Checking(name) => self.current = name,
+                Update::Progress(progress) => self.progress = progress,
+            }
         }
     }
 }
@@ -103,7 +131,7 @@ impl Drop for Job {
     fn drop(&mut self) { self.cancel(); }
 }
 
-fn run(mut targets: Vec<Target>, mut progress: Progress, tx: Sender<Progress>, cancel: &AtomicBool) {
+fn run(mut targets: Vec<Target>, mut progress: Progress, tx: Sender<Update>, cancel: &AtomicBool) {
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(15)))
         .user_agent("Fliperama/1.0")
@@ -113,32 +141,36 @@ fn run(mut targets: Vec<Target>, mut progress: Progress, tx: Sender<Progress>, c
     let index_cache = crate::paths::cache_dir().join("catalogo");
     for group in targets.chunk_by(|a, b| a.system == b.system) {
         if cancel.load(Ordering::Relaxed) { break; }
+        if tx.send(Update::Checking(None)).is_err() { return; }
         let pack = pack(group[0].system).unwrap();
-        let catalog = Catalog::load(&agent, pack, &index_cache, cancel);
-        if catalog.is_err() {
-            progress.errors += group.len();
+        let mut needed = [false; ITEM_COUNT];
+        for item in group {
+            for (need, missing) in needed.iter_mut().zip(item.missing) {
+                *need |= missing;
+            }
         }
+        let catalog = Catalog::load(&agent, pack, &index_cache, &needed, cancel);
         for item in group {
             if cancel.load(Ordering::Relaxed) { break; }
-            if let Ok(catalog) = &catalog {
-                match download(&agent, catalog, item, cancel) {
-                    Ok((changed, failed)) => {
-                        progress.updated += usize::from(changed);
-                        progress.errors += usize::from(failed);
-                    }
-                    Err(error) => {
-                        progress.errors += 1;
-                        log::warn!("catálogo: {}: {error:#}", item.path.display());
-                    }
+            if tx.send(Update::Checking(Some(item.name.clone()))).is_err() { return; }
+            match download(&agent, &catalog, item, cancel) {
+                Ok((changed, failed)) => {
+                    progress.updated += usize::from(changed);
+                    progress.errors += usize::from(failed);
+                    progress.unchanged += usize::from(!changed && !failed && !cancel.load(Ordering::Relaxed));
+                }
+                Err(error) => {
+                    progress.errors += 1;
+                    log::warn!("catálogo: {}: {error:#}", item.path.display());
                 }
             }
             progress.checked += 1;
-            if tx.send(progress).is_err() { return; }
+            if tx.send(Update::Progress(progress)).is_err() { return; }
         }
     }
     progress.done = true;
     progress.cancelled = cancel.load(Ordering::Relaxed);
-    let _ = tx.send(progress);
+    let _ = tx.send(Update::Progress(progress));
 }
 
 fn pack(system: System) -> Option<&'static str> {
@@ -160,6 +192,10 @@ fn pack(system: System) -> Option<&'static str> {
         Playstation => "Sony - PlayStation",
         Playstation2 => "Sony - PlayStation 2",
         Psp => "Sony - PlayStation Portable",
+        NeoGeoPocket => "SNK - Neo Geo Pocket",
+        NeoGeoPocketColor => "SNK - Neo Geo Pocket Color",
+        PhilipsCdI => "Philips - CD-i",
+        GameCube => "Nintendo - GameCube",
         Amiga => "Commodore - Amiga",
         Arcade | NeoGeo => "FBNeo - Arcade Games",
         NeoGeoCd => "SNK - Neo Geo CD",
@@ -172,7 +208,7 @@ fn pack(system: System) -> Option<&'static str> {
         Jaguar => "Atari - Jaguar",
         Xbox => "Microsoft - Xbox",
         Xbox360 => "Microsoft - Xbox 360",
-        Dos => return None,
+        Dos | Zeebo => return None,
     })
 }
 
@@ -190,41 +226,52 @@ struct Catalog {
     repo: String,
     artwork: [HashMap<String, Vec<String>>; 3],
     data: [HashMap<String, Vec<(String, String)>>; 4],
+    failed: Selection,
 }
 
-const FIELDS: [(&str, &str); 4] = [
-    ("releaseyear", "releaseyear"), ("developer", "developer"), ("genre", "genre"), ("maxusers", "users"),
-];
-
 impl Catalog {
-    fn load(agent: &ureq::Agent, pack: &str, dir: &Path, cancel: &AtomicBool) -> Result<Self> {
+    fn load(agent: &ureq::Agent, pack: &str, dir: &Path, needed: &Selection, cancel: &AtomicBool) -> Self {
         let repo = pack.replace(' ', "_");
         let dir = dir.join(&repo);
         let mut artwork: [HashMap<String, Vec<String>>; 3] = std::array::from_fn(|_| HashMap::new());
         let mut data: [HashMap<String, Vec<(String, String)>>; 4] = std::array::from_fn(|_| HashMap::new());
-        let tree = cached(agent, &format!("{API}/{repo}/git/trees/master?recursive=1"), &dir.join("art.json"), INDEX_LIMIT);
-        if let Ok(Some(bytes)) = &tree {
-            for entry in serde_json::from_slice::<Tree>(bytes)?.tree {
-                let Some((group, file)) = entry.path.split_once('/') else { continue; };
-                let Some(number) = ARTWORKS.iter().position(|art| art.0 == group) else { continue; };
-                if !file.contains('/') {
-                    if let Some(name) = file.strip_suffix(".png") {
-                        artwork[number].entry(title_key(name)).or_default().push(name.to_owned());
+        let mut failed = [false; ITEM_COUNT];
+        if needed[..ARTWORKS.len()].contains(&true) {
+            let tree = cached(agent, &format!("{API}/{repo}/git/trees/master?recursive=1"), &dir.join("art.json"), INDEX_LIMIT)
+                .and_then(|bytes| bytes.map(|body| serde_json::from_slice::<Tree>(&body)).transpose().map_err(Into::into));
+            match tree {
+                Ok(Some(tree)) => {
+                    for entry in tree.tree {
+                        let Some((group, file)) = entry.path.split_once('/') else { continue; };
+                        let Some(number) = ARTWORKS.iter().position(|art| art.0 == group) else { continue; };
+                        if needed[number] && !file.contains('/') {
+                            if let Some(name) = file.strip_suffix(".png") {
+                                artwork[number].entry(title_key(name)).or_default().push(name.to_owned());
+                            }
+                        }
                     }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    failed[..ARTWORKS.len()].fill(true);
+                    log::warn!("catálogo: índice de {pack}: {error:#}");
                 }
             }
         }
-        for (i, (folder, field)) in FIELDS.iter().enumerate() {
+        for (i, (folder, field, _)) in FIELDS.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) { break; }
+            if !needed[ARTWORKS.len() + i] { continue; }
             let url = format!("{DB}/{folder}/{}.dat", url_segment(pack));
-            if let Ok(Some(bytes)) = cached(agent, &url, &dir.join(format!("{folder}.dat")), INDEX_LIMIT) {
-                data[i] = parse_dat(&String::from_utf8_lossy(&bytes), field);
+            match cached(agent, &url, &dir.join(format!("{folder}.dat")), INDEX_LIMIT) {
+                Ok(Some(bytes)) => data[i] = parse_dat(&String::from_utf8_lossy(&bytes), field),
+                Ok(None) => {}
+                Err(error) => {
+                    failed[ARTWORKS.len() + i] = true;
+                    log::warn!("catálogo: {pack}/{folder}: {error:#}");
+                }
             }
         }
-        if artwork.iter().all(HashMap::is_empty) && data.iter().all(HashMap::is_empty) {
-            if let Err(error) = tree { return Err(error); }
-        }
-        Ok(Self { repo, artwork, data })
+        Self { repo, artwork, data, failed }
     }
 }
 
@@ -338,11 +385,11 @@ fn download(agent: &ureq::Agent, catalog: &Catalog, item: &Target, cancel: &Atom
     let dir = media_dir(&crate::paths::data_dir().join("catalogo"), item.system, &item.path);
     let stem = crate::paths::file_stem(&item.path);
     let mut changed = false;
-    let mut failed = false;
+    let mut failed = item.missing.iter().zip(catalog.failed).any(|(missing, failed)| *missing && failed);
     for (i, (category, file, _)) in ARTWORKS.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) { return Ok((changed, failed)); }
         let dst = dir.join(file);
-        if dst.is_file() || (i == 0 && item.cover.as_ref().is_some_and(|p| p.is_file())) { continue; }
+        if !item.missing[i] || dst.is_file() { continue; }
         for name in choices(&catalog.artwork[i], &stem, &item.name, String::as_str).into_iter().take(3) {
             let url = format!("{ART}/{}/master/{category}/{}.png", catalog.repo, url_segment(name));
             let bytes = match get(agent, &url, PNG_LIMIT) {
@@ -364,7 +411,7 @@ fn download(agent: &ureq::Agent, catalog: &Catalog, item: &Target, cancel: &Atom
     let mut meta = metadata(&dir);
     let mut updated = false;
     for (i, value) in [&mut meta.year, &mut meta.developer, &mut meta.genre, &mut meta.players].into_iter().enumerate() {
-        if value.is_empty() {
+        if item.missing[ARTWORKS.len() + i] && value.is_empty() {
             if let Some(record) = choices(&catalog.data[i], &stem, &item.name, |e| e.0.as_str()).first() {
                 *value = record.1.clone();
                 updated = true;

@@ -37,6 +37,8 @@ pub type Remap = [u8; PHYS_COUNT];
 /// Alvos do teclado numérico do Jaguar: 0–9, asterisco e cerquilha.
 pub const JAGUAR_KEY_FIRST: u8 = 20;
 pub const JAGUAR_KEY_LAST: u8 = 31;
+const LEFT_STICK_FIRST: u8 = 32;
+const LEFT_STICK_LAST: u8 = 35;
 
 /// Bindings independentes para cima, baixo, esquerda e direita de cada analógico.
 pub type StickRemap = [u8; 8];
@@ -44,6 +46,14 @@ pub const DEFAULT_STICK_REMAP: StickRemap = [UNMAPPED; 8];
 const STICK_DIRECTIONS: [(usize, i16); 8] = [
     (1, -1), (1, 1), (0, -1), (0, 1), (3, -1), (3, 1), (2, -1), (2, 1),
 ];
+
+pub(crate) fn stick_direction(target: u8) -> Option<usize> {
+    match target {
+        16..=19 => Some(usize::from(target - 16) + 4),
+        LEFT_STICK_FIRST..=LEFT_STICK_LAST => Some(usize::from(target - LEFT_STICK_FIRST)),
+        _ => None,
+    }
+}
 
 /// Padrão: a posição do botão no controle é a mesma do RetroPad (SNES).
 pub const DEFAULT_REMAP: Remap = [
@@ -84,16 +94,23 @@ impl PadState {
         self.jaguar_keys & (1 << (target - JAGUAR_KEY_FIRST)) != 0
     }
 
+    pub(crate) fn stick_pressed(&self, target: u8) -> bool {
+        stick_direction(target).is_some_and(|direction| {
+            let (axis, sign) = STICK_DIRECTIONS[direction];
+            i32::from(self.axes[axis]) * i32::from(sign) > 16384
+        })
+    }
+
     fn apply(&mut self, target: u8) {
         match target {
             0..=15 => self.buttons |= 1 << target,
-            // Direções do analógico direito, usadas pelos botões C do N64.
-            16 => self.axes[3] = -32767,
-            17 => self.axes[3] = 32767,
-            18 => self.axes[2] = -32767,
-            19 => self.axes[2] = 32767,
             JAGUAR_KEY_FIRST..=JAGUAR_KEY_LAST => self.jaguar_keys |= 1 << (target - JAGUAR_KEY_FIRST),
-            _ => {}
+            _ => {
+                if let Some(direction) = stick_direction(target) {
+                    let (axis, sign) = STICK_DIRECTIONS[direction];
+                    self.axes[axis] = sign * 32767;
+                }
+            }
         }
     }
 }
@@ -277,8 +294,9 @@ impl Input {
         }
     }
 
-    /// Processa eventos pendentes. Chamar uma vez por quadro.
-    pub fn poll(&mut self) {
+    /// Processa eventos pendentes e indica atividade no controle.
+    pub fn poll(&mut self) -> bool {
+        let mut pad_active = false;
         let mut events = Vec::new();
         if let Some(g) = &mut self.gilrs {
             while let Some(ev) = g.next_event() {
@@ -296,6 +314,7 @@ impl Input {
                     }
                 }
                 EventType::ButtonPressed(b, _) => {
+                    pad_active = true;
                     self.last_keyboard = false;
                     let Some(port) = self.port_of(ev.id) else { continue };
                     if let Some(id) = btn_to_phys(b) {
@@ -331,6 +350,7 @@ impl Input {
                 }
                 EventType::AxisChanged(ax, v, _) => {
                     if v.abs() > 0.5 {
+                        pad_active = true;
                         self.last_keyboard = false;
                     }
                     let Some(port) = self.port_of(ev.id) else { continue };
@@ -389,6 +409,7 @@ impl Input {
             self.push_nav(Nav::Menu);
         }
         self.combo_latch = combo;
+        pad_active
     }
 
     pub fn on_key(&mut self, key: KeyCode, pressed: bool) {
@@ -471,7 +492,7 @@ impl Input {
         }
         let mut pad = PadState { buttons: 0, l2: 0, r2: 0, ..raw };
         for (&target, (axis, sign)) in sticks.iter().zip(STICK_DIRECTIONS) {
-            if target <= JAGUAR_KEY_LAST && i32::from(raw.axes[axis]) * i32::from(sign) > 0 {
+            if target <= LEFT_STICK_LAST && i32::from(raw.axes[axis]) * i32::from(sign) > 0 {
                 pad.axes[axis] = 0;
             }
         }
@@ -569,6 +590,17 @@ mod remap_tests {
         let mapped = Input::map_pad(raw, &DEFAULT_REMAP, &sticks);
         assert!(mapped.pressed(JOYPAD_B));
         assert_eq!(mapped.axes, [0; 4]);
+    }
+
+    #[test]
+    fn right_stick_can_drive_the_left_stick() {
+        let raw = PadState { axes: [8000, 0, 27500, 0], ..PadState::default() };
+        let mut sticks = DEFAULT_STICK_REMAP;
+        sticks[7] = LEFT_STICK_FIRST;
+        let mapped = Input::map_pad(raw, &DEFAULT_REMAP, &sticks);
+        assert_eq!(mapped.axes, [8000, -32767, 0, 0]);
+        assert!(mapped.stick_pressed(LEFT_STICK_FIRST));
+        assert!(!mapped.stick_pressed(19));
     }
 
     #[test]

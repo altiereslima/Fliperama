@@ -10,7 +10,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parents[1]
 W, H, SCALE = 900, 540, 2
 RETRO = {name: i for i, name in enumerate(
-    "B Y Select Start Up Down Left Right A X L R L2 R2 L3 R3 CUp CDown CLeft CRight 0 1 2 3 4 5 6 7 8 9 * #".split()
+    "B Y Select Start Up Down Left Right A X L R L2 R2 L3 R3 CUp CDown CLeft CRight 0 1 2 3 4 5 6 7 8 9 * # LSUp LSDown LSLeft LSRight".split()
 )}
 SLATE = "#5a606d"
 GREEN = "#359764"
@@ -255,6 +255,7 @@ KEYBOARDS = {
 SEGA_GENESIS = ("megadrive", "sega32x", "segacd")
 QUICKSHOT_MODELS = ("amiga500", "amiga1200", "msx1", "msx2")
 REVIEWS = {
+    "zeebo": "https://www.tripleoxygen.net/wiki/console/zeebo/acessorios#z-pad",
     'pcengine': 'https://retromagaz.com/product/geimpad-drotovii-nec-pc-engine-pi-pd001-white-12m-bu',
     'pcenginecd': 'https://commons.wikimedia.org/wiki/File:NEC-TurboDuo-Controller-Flat-Top.jpg',
     'supergrafx': 'https://commons.wikimedia.org/wiki/File:NEC-PC-Engine-SuperGrafx-Controller.jpg',
@@ -279,6 +280,10 @@ REVIEWS = {
     'atari2600': 'https://commons.wikimedia.org/wiki/File:Atari-2600-Joystick.jpg',
     'dreamcast': 'https://commons.wikimedia.org/wiki/File:Sega-Dreamcast-Controller-wVMU-FL.jpg',
     'gamegear': 'https://commons.wikimedia.org/wiki/File:Game-Gear-Handheld.jpg',
+    'gamecube': 'https://csassets.nintendo.com/noaext/image/private/t_KA_PDF/gcn101_manual_english?_a=DATAg1AAZAA0#page=6',
+    'cdi': 'https://icdia.co.uk/accesories/pointing.html',
+    'ngp': 'https://db.hfsplay.fr/files/2018/10/06/d712fdf1-44f8-4832-9ff8-2bdffe5ae48f.pdf#page=3',
+    'ngpc': 'https://manuals.plus/m/20e4f09a79a89a6534cd9ea4222dc8dc9a4c22101002c44aaaac667f57370dfe.pdf#page=3',
     'gb': 'https://commons.wikimedia.org/wiki/File:Game-Boy-Original.jpg',
     'gbc': 'https://commons.wikimedia.org/wiki/File:Game-Boy-Color-Purple.jpg',
     'gba': 'https://www.nintendo.com/eu/media/downloads/support_1/game_boy_advance_4/GBA_Manual_UK_DE_FR.pdf',
@@ -386,6 +391,61 @@ def from_reference(model):
             button(x,y,93,93,key,name,tag,circle=True)
         hidden(278,47,104,"L · ATRÁS","L2","Gatilho esquerdo (atrás)",(-73,0))
         hidden(621,47,104,"R · ATRÁS","R2","Gatilho direito (atrás)",(73,0))
+    elif model == "zeebo":
+        dpad([(444,261), (444,503), (314,382), (569,382)], 96, 94)
+        button(886,328,207,55,"Select","Home",(0,-35))
+        button(465,94,182,27,"L","ZL",(-39,-27),legend="ZL",legend_xy=(465,90),ink="#4c4b48")
+        button(1312,94,182,27,"R","ZR",(40,-27),legend="ZR",legend_xy=(1312,90),ink="#4c4b48")
+        for x,y,key,number,tag in [
+            (1334,464,"B",1,(30,45)), (1200,353,"Y",2,(-47,-13)),
+            (1334,249,"X",3,(8,-44)), (1470,354,"A",4,(47,4)),
+        ]:
+            button(x,y,124,124,key,f"Botão {number}",tag,circle=True)
+        for x,side,keys in [
+            (689,"esquerdo",("LSUp","LSDown","LSLeft","LSRight")),
+            (1083,"direito",("CUp","CDown","CLeft","CRight")),
+        ]:
+            for key,name,dx,dy,tx,ty in zip(
+                keys, ("cima","baixo","a esquerda","a direita"),
+                (0,0,-65,65), (-63,65,0,0), (0,0,-48,48), (-30,34,0,0),
+            ):
+                button(x+dx,628+dy,68,66,key,f"Analógico {side} · {name}",(tx,ty))
+    elif model == "cdi":
+        dpad([(394,337), (394,526), (294,432), (490,432)], 75, 73)
+        button(956,516,130,130,"A","Botão 1",(10,50),circle=True,legend="1",ink="#414343")
+        button(1085,417,130,130,"B","Botão 2",(28,50),circle=True,legend="2",ink="#414343")
+        button(1210,320,130,130,"X","Botões 1 + 2",(46,38),circle=True,legend="1+2",ink="#414343")
+    elif model == "ngp":
+        dpad([(370,311), (370,433), (310,369), (433,369)], 53, 54)
+        button(1313,417,111,111,"B","Botão A",(0,41),circle=True)
+        button(1457,318,111,111,"A","Botão B",(34,34),circle=True)
+        button(1460,148,70,70,"Start","Option",(12,-38),circle=True)
+    elif model == "ngpc":
+        dpad([(258,343), (258,456), (203,400), (315,400)], 50, 51)
+        button(1216,469,106,106,"B","Botão A",(0,37),circle=True,legend="A",ink="#f1fbff")
+        button(1358,365,106,106,"A","Botão B",(34,31),circle=True,legend="B",ink="#f1fbff")
+        button(1344,209,56,56,"Start","Option",(22,-38),circle=True)
+    elif model == "gamecube":
+        dpad([(433,672), (433,790), (376,734), (492,734)], 46, 45)
+        button(243,192,95,40,"L2","Gatilho L",(0,-38))
+        button(1042,183,87,30,"R2","Gatilho R",(25,-37))
+        button(1049,222,136,29,"R","Botão Z",(74,6),legend="Z",font_size=13)
+        button(640,461,60,60,"Start","Start/Pause",(0,36),circle=True)
+        button(1005,461,147,147,"A","Botão A",(47,32),circle=True)
+        button(868,532,91,91,"B","Botão B",(-44,10),circle=True)
+        button(1140,427,80,137,"X","Botão X",(39,-23))
+        button(961,328,122,70,"Y","Botão Y",(0,-35))
+        for key,name,x,y,dx,dy in [
+            ("LSUp","Analógico para cima",273,395,0,-34),
+            ("LSDown","Analógico para baixo",273,514,0,37),
+            ("LSLeft","Analógico para a esquerda",211,454,-46,0),
+            ("LSRight","Analógico para a direita",334,454,47,0),
+            ("CUp","C para cima",838,698,0,-34),
+            ("CDown","C para baixo",838,775,0,39),
+            ("CLeft","C para a esquerda",794,737,-45,0),
+            ("CRight","C para a direita",880,737,46,0),
+        ]:
+            button(x,y,40,40,key,name,(dx,dy))
     elif model == "gamegear":
         dpad([(214,390),(214,511),(154,453),(276,453)],58,58)
         button(1255,308,68,64,"Start","Start",(20,-36))

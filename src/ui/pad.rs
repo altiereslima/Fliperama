@@ -19,11 +19,6 @@ const ART: &[u8] = include_bytes!("../../assets/controles.zip");
 const ART_WIDTH: f32 = 900.0;
 const ART_HEIGHT: f32 = 540.0;
 
-pub const F_RS_UP: u8 = 16;
-pub const F_RS_DOWN: u8 = 17;
-pub const F_RS_LEFT: u8 = 18;
-pub const F_RS_RIGHT: u8 = 19;
-
 #[derive(Deserialize)]
 struct Button {
     func: u8,
@@ -124,18 +119,51 @@ pub fn variant(s: &Session) -> &'static str {
 pub struct Layout<'a> {
     id: &'static str,
     keyboard: bool,
+    list: bool,
     buttons: Vec<(&'static Button, &'a str)>,
 }
 
+fn list_model(system: System) -> &'static Model {
+    use System::*;
+    const DIRECTIONS: &[(u32, &str)] = &[
+        (JOYPAD_UP, "Direcional para cima"), (JOYPAD_DOWN, "Direcional para baixo"),
+        (JOYPAD_LEFT, "Direcional para a esquerda"), (JOYPAD_RIGHT, "Direcional para a direita"),
+    ];
+    static POCKET: OnceLock<Model> = OnceLock::new();
+    static CDI: OnceLock<Model> = OnceLock::new();
+    static DEFAULT: OnceLock<Model> = OnceLock::new();
+    let (slot, actions): (&_, &[(u32, &str)]) = match system {
+        NeoGeoPocket | NeoGeoPocketColor => (&POCKET, &[(JOYPAD_B, "A"), (JOYPAD_A, "B"), (JOYPAD_START, "Option")]),
+        PhilipsCdI => (&CDI, &[(JOYPAD_B, "Z"), (JOYPAD_A, "X"), (JOYPAD_X, "S"), (JOYPAD_Y, "A")]),
+        _ => (&DEFAULT, &[]),
+    };
+    slot.get_or_init(|| {
+        let count = DIRECTIONS.len() + actions.len();
+        let cols = count.div_ceil(2);
+        let top = (ART_HEIGHT - cols as f32 * 64.0) / 2.0 + 32.0;
+        let buttons = DIRECTIONS.iter().chain(actions).enumerate().map(|(i, (func, name))| Button {
+            func: *func as u8,
+            name: (*name).into(),
+            center: [ART_WIDTH * if i < cols { 0.26 } else { 0.74 }, top + (i % cols) as f32 * 64.0],
+            size: [404.0, 52.0],
+            tag: [0.0, 0.0],
+            circle: false,
+        }).collect();
+        Model { keyboard: false, buttons }
+    })
+}
+
 pub fn layout_for<'a>(system: System, id: &'static str, desc: &'a [(u32, String)]) -> Layout<'a> {
-    let model = &catalogue().controls[id];
+    let illustration = catalogue().controls.get(id);
+    let model = illustration.unwrap_or_else(|| list_model(system));
+    let list = illustration.is_none();
     let uses_descriptors = matches!(system, System::Arcade | System::Dos);
     let has_buttons = desc.iter().any(|(id, _)| !matches!(*id, JOYPAD_UP..=JOYPAD_RIGHT));
     let buttons = model.buttons.iter().filter_map(|button| {
         let func = u32::from(button.func);
         let reported = desc.iter().find(|(id, _)| *id == func).map(|(_, label)| label.trim());
         let has_fixed_position = matches!(func, JOYPAD_UP..=JOYPAD_RIGHT)
-            || matches!(button.func, F_RS_UP..=F_RS_RIGHT | JAGUAR_KEY_FIRST..=JAGUAR_KEY_LAST);
+            || stick_direction(button.func).is_some() || matches!(button.func, JAGUAR_KEY_FIRST..=JAGUAR_KEY_LAST);
         if has_buttons && reported.is_none() && !has_fixed_position
         {
             return None;
@@ -143,7 +171,7 @@ pub fn layout_for<'a>(system: System, id: &'static str, desc: &'a [(u32, String)
         let name = reported.filter(|name| uses_descriptors && !name.is_empty()).unwrap_or(&button.name);
         Some((button, name))
     }).collect();
-    Layout { id, keyboard: model.keyboard, buttons }
+    Layout { id, keyboard: model.keyboard, list, buttons }
 }
 
 impl Layout<'_> {
@@ -194,12 +222,8 @@ pub struct Look<'a> {
 fn pressed(state: &PadState, func: u8) -> bool {
     match func {
         0..=15 => state.pressed(u32::from(func)),
-        F_RS_UP => state.axes[3] < -16384,
-        F_RS_DOWN => state.axes[3] > 16384,
-        F_RS_LEFT => state.axes[2] < -16384,
-        F_RS_RIGHT => state.axes[2] > 16384,
         JAGUAR_KEY_FIRST..=JAGUAR_KEY_LAST => state.jaguar_key_pressed(func),
-        _ => false,
+        _ => state.stick_pressed(func),
     }
 }
 
@@ -253,10 +277,26 @@ fn look_tag(func: u8, selected: bool, look: &Look<'_>) -> String {
 }
 
 pub fn draw(p: &Painter, r: Rect, l: &Layout<'_>, look: &Look<'_>) {
-    let Some(tex) = texture(p, l.id, false) else { return };
     let art = image_rect(r);
-    p.image(tex.id(), art, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     let scale = art.width() / ART_WIDTH;
+    if l.list {
+        for (i, (button, name)) in l.buttons.iter().enumerate() {
+            let selected = look.sel == Some(i);
+            let active = pressed(&look.state, button.func);
+            let [x, y] = button.center;
+            let [w, h] = button.size;
+            let row = Rect::from_center_size(art.min + vec2(x, y) * scale, vec2(w, h) * scale);
+            let bg = if selected || active { ACCENT } else { Color32::from_rgb(39, 41, 56) };
+            p.rect_filled(row, CornerRadius::from(8.0 * scale), bg);
+            let inset = vec2(16.0 * scale, 0.0);
+            let font = bold((20.0 * scale).max(11.0));
+            p.text(row.left_center() + inset, Align2::LEFT_CENTER, tr(name), font.clone(), Color32::WHITE);
+            p.text(row.right_center() - inset, Align2::RIGHT_CENTER, look_tag(button.func, selected, look), font, Color32::WHITE);
+        }
+        return;
+    }
+    let Some(tex) = texture(p, l.id, false) else { return };
+    p.image(tex.id(), art, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     let pulse = (0.5 + 0.5 * (look.t * 4.0).sin()) as f32;
     for (i, (button, _)) in l.buttons.iter().enumerate() {
         let selected = look.sel == Some(i);
@@ -356,11 +396,8 @@ pub fn stick_long(axis: usize) -> String {
     format!("analógico {side} para {}", STICK_WORDS[axis % 4])
 }
 
-fn default_c_axis(func: u8, sticks: &StickRemap) -> Option<usize> {
-    if !(F_RS_UP..=F_RS_RIGHT).contains(&func) {
-        return None;
-    }
-    let axis = usize::from(func - F_RS_UP) + 4;
+fn default_stick_direction(func: u8, sticks: &StickRemap) -> Option<usize> {
+    let axis = stick_direction(func)?;
     (sticks[axis] == UNMAPPED).then_some(axis)
 }
 
@@ -369,7 +406,7 @@ fn tag_for(func: u8, remap: &Remap, sticks: &StickRemap, ps: bool) -> String {
         .map(|(p, _)| phys_short(p, ps).to_string()).collect();
     owners.extend(sticks.iter().enumerate().filter(|(_, f)| **f == func).map(|(i, _)| stick_short(i)));
     if owners.is_empty() {
-        default_c_axis(func, sticks).map_or_else(|| "—".into(), stick_short)
+        default_stick_direction(func, sticks).map_or_else(|| "—".into(), stick_short)
     } else {
         owners.join(" / ")
     }
@@ -385,7 +422,7 @@ fn tag_long(func: u8, remap: &Remap, sticks: &StickRemap, ps: bool) -> String {
         } else {
             tr("sem atribuição")
         };
-        default_c_axis(func, sticks).map_or_else(|| unassigned.into(), stick_long)
+        default_stick_direction(func, sticks).map_or_else(|| unassigned.into(), stick_long)
     } else {
         owners.join(" ou ")
     }

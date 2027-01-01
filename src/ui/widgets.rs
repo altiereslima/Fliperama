@@ -189,7 +189,7 @@ pub fn text_wrap(p: &Painter, pos: Pos2, text: &str, font: egui::FontId, color: 
     h
 }
 
-/// Seleciona legendas de teclado para as dicas de navegação.
+/// Indica quando as dicas devem mostrar teclas.
 pub static KEYBOARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn keyboard_mode() -> bool {
@@ -206,6 +206,7 @@ fn key_for(label: &str) -> &str {
         "LB" => "Q",
         "RB" => "W",
         "START" => "Tab",
+        "SELECT" => "Shift dir.",
         "‹ ›" => "← →",
         other => other,
     }

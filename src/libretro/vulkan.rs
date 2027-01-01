@@ -22,6 +22,25 @@ pub struct RetroVulkanImage {
     pub create_info: vk::ImageViewCreateInfo<'static>,
 }
 
+pub struct VideoFrame<'a> {
+    pub rgba: &'a [u8],
+    pub width: u32,
+    pub height: u32,
+    pub source: crate::gfx::FrameSource,
+}
+
+fn component(swizzle: vk::ComponentSwizzle, index: usize) -> (&'static str, usize) {
+    match swizzle {
+        vk::ComponentSwizzle::R => ("r", 0),
+        vk::ComponentSwizzle::G => ("g", 1),
+        vk::ComponentSwizzle::B => ("b", 2),
+        vk::ComponentSwizzle::A => ("a", 3),
+        vk::ComponentSwizzle::ZERO => ("zero", 4),
+        vk::ComponentSwizzle::ONE => ("one", 5),
+        _ => ("identity", index),
+    }
+}
+
 #[repr(C)]
 #[derive(Default)]
 struct RetroVulkanContext {
@@ -130,6 +149,7 @@ pub struct VulkanHw {
     lock: parking_lot::Mutex<()>,
     owns_device: bool,
     staging: Vec<u8>,
+    unsupported_format: Option<vk::Format>,
     mem_props: vk::PhysicalDeviceMemoryProperties,
 }
 
@@ -334,6 +354,7 @@ impl VulkanHw {
                 lock: parking_lot::Mutex::new(()),
                 owns_device: true,
                 staging: Vec::new(),
+                unsupported_format: None,
                 mem_props,
             });
             hw.iface.handle = &mut *hw as *mut VulkanHw as *mut c_void;
@@ -409,14 +430,35 @@ impl VulkanHw {
 
     /// Chamado no video_refresh com HW_FRAME_BUFFER_VALID: copia a imagem do
     /// núcleo para a CPU e devolve RGBA.
-    pub fn read_frame(&mut self, w: u32, h: u32) -> Option<(&[u8], u32, u32)> {
+    pub fn read_frame(&mut self, w: u32, h: u32) -> Option<VideoFrame<'_>> {
         unsafe {
             let img = self.image?;
             let image = img.create_info.image;
-            if image == vk::Image::null() {
+            if image == vk::Image::null() || w == 0 || h == 0 {
                 return None;
             }
-            let need = w as u64 * h as u64 * 4;
+            let format = img.create_info.format;
+            let (format_name, bgra) = match format {
+                vk::Format::R8G8B8A8_UNORM => ("VK_FORMAT_R8G8B8A8_UNORM", false),
+                vk::Format::R8G8B8A8_SRGB => ("VK_FORMAT_R8G8B8A8_SRGB", false),
+                vk::Format::B8G8R8A8_UNORM => ("VK_FORMAT_B8G8R8A8_UNORM", true),
+                vk::Format::B8G8R8A8_SRGB => ("VK_FORMAT_B8G8R8A8_SRGB", true),
+                vk::Format::A8B8G8R8_UNORM_PACK32 => ("VK_FORMAT_A8B8G8R8_UNORM_PACK32", false),
+                vk::Format::A8B8G8R8_SRGB_PACK32 => ("VK_FORMAT_A8B8G8R8_SRGB_PACK32", false),
+                _ => {
+                    if self.unsupported_format != Some(format) {
+                        log::warn!("formato de vídeo Vulkan não suportado: {format:?}");
+                        self.unsupported_format = Some(format);
+                    }
+                    return None;
+                }
+            };
+            let pitch = (w as usize).checked_mul(4)?;
+            let n = pitch.checked_mul(h as usize)?;
+            if n > isize::MAX as usize {
+                return None;
+            }
+            let need = n as u64;
             let i = self.index;
             if need > self.slots[i].size {
                 // realoca buffer da vaga
@@ -434,7 +476,10 @@ impl VulkanHw {
             let d = &self.device;
             d.reset_command_buffer(s.cmd, vk::CommandBufferResetFlags::empty()).ok()?;
             d.begin_command_buffer(s.cmd, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT)).ok()?;
-            let range = vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1);
+            let mip_level = img.create_info.subresource_range.base_mip_level;
+            let array_layer = img.create_info.subresource_range.base_array_layer;
+            let range = vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR)
+                .base_mip_level(mip_level).level_count(1).base_array_layer(array_layer).layer_count(1);
             let (src_q, dst_q) = if self.src_family != vk::QUEUE_FAMILY_IGNORED && self.src_family != self.qfamily {
                 (self.src_family, self.qfamily)
             } else {
@@ -451,7 +496,8 @@ impl VulkanHw {
                 .subresource_range(range);
             d.cmd_pipeline_barrier(s.cmd, vk::PipelineStageFlags::ALL_COMMANDS, vk::PipelineStageFlags::TRANSFER, vk::DependencyFlags::empty(), &[], &[], &[to_src]);
             let region = vk::BufferImageCopy::default()
-                .image_subresource(vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1))
+                .image_subresource(vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR)
+                    .mip_level(mip_level).base_array_layer(array_layer).layer_count(1))
                 .image_extent(vk::Extent3D { width: w, height: h, depth: 1 });
             d.cmd_copy_image_to_buffer(s.cmd, image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, s.buf, &[region]);
             let back = vk::ImageMemoryBarrier::default()
@@ -489,17 +535,34 @@ impl VulkanHw {
             d.wait_for_fences(&[fence], true, 2_000_000_000).ok()?;
             d.reset_fences(&[fence]).ok()?;
             self.slots[i].submitted = false;
-            let n = need as usize;
             self.staging.resize(n, 0);
             std::ptr::copy_nonoverlapping(self.slots[i].ptr, self.staging.as_mut_ptr(), n);
-            // BGRA -> RGBA quando necessário
-            let fmt = img.create_info.format;
-            if matches!(fmt, vk::Format::B8G8R8A8_UNORM | vk::Format::B8G8R8A8_SRGB) {
+            // A cópia lê os bytes da imagem. A ordem e os componentes da
+            // view precisam ser aplicados antes do upload RGBA no OpenGL.
+            let view = img.create_info.components;
+            let mapping = [component(view.r, 0), component(view.g, 1), component(view.b, 2), component(view.a, 3)];
+            let indices = mapping.map(|(_, index)| index);
+            if bgra || indices != [0, 1, 2, 3] {
                 for p in self.staging.chunks_exact_mut(4) {
-                    p.swap(0, 2);
+                    let mut rgba = [p[0], p[1], p[2], p[3], 0, 255];
+                    if bgra {
+                        rgba.swap(0, 2);
+                    }
+                    p.copy_from_slice(&indices.map(|index| rgba[index]));
                 }
             }
-            Some((&self.staging[..], w, h))
+            Some(VideoFrame {
+                rgba: &self.staging,
+                width: w,
+                height: h,
+                source: crate::gfx::FrameSource::Vulkan {
+                    pixel_format: format_name,
+                    transfer_pitch_bytes: pitch,
+                    mip_level,
+                    array_layer,
+                    components: mapping.map(|(name, _)| name),
+                },
+            })
         }
     }
 }
