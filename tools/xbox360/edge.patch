@@ -3707,21 +3707,72 @@ index 2c447cb0b..ae0f8f3a6 100644
  
  bool CrossPlatformTitle(KernelState* kernel_state) {
    auto module = kernel_state->GetExecutableModule();
-diff --git a/src/xenia/kernel/xsocket.cc b/src/xenia/kernel/xsocket.cc
-index ef7ba015e..32c7a081f 100644
---- a/src/xenia/kernel/xsocket.cc
-+++ b/src/xenia/kernel/xsocket.cc
-@@ -564,6 +564,10 @@ uint64_t XSocket::native_handle() {
+diff --git a/src/xenia/kernel/xboxkrnl/xboxkrnl_threading.cc b/src/xenia/kernel/xboxkrnl/xboxkrnl_threading.cc
+index b7d707ae5..9b0fcd1ff 100644
+--- a/src/xenia/kernel/xboxkrnl/xboxkrnl_threading.cc
++++ b/src/xenia/kernel/xboxkrnl/xboxkrnl_threading.cc
+@@ -602,14 +602,16 @@ uint32_t xeKeSetEvent(X_KEVENT* event_ptr, uint32_t increment, uint32_t wait) {
+                                     &old_signal_state)) {
+     return old_signal_state;
+   }
+-  auto ev = XObject::GetNativeObject<XEvent>(kernel_state(), event_ptr,
+-                                             event_ptr->header.type);
+-  if (!ev) {
+-    assert_always();
++  auto object = XObject::GetNativeObject(kernel_state(), event_ptr,
++                                          event_ptr->header.type);
++  if (!object || object->type() != XEvent::kObjectType) {
++    XELOGW("KeSetEvent: ignored non-event at {:08X}, header {}, object {}",
++           kernel_state()->memory()->HostToGuestVirtual(event_ptr),
++           uint32_t(event_ptr->header.type),
++           object ? uint32_t(object->type()) : 0);
+     return 0;
+   }
+-
+-  return ev->Set(increment, !!wait);
++  return static_cast<XEvent*>(object.get())->Set(increment, !!wait);
  }
  
- X_STATUS XSocket::Initialize(AddressFamily af, Type type, Protocol proto) {
-+  if (!xam::XNetEnabled()) {
-+    last_error_ = 10050;  // WSAENETDOWN
+ dword_result_t KeSetEvent_entry(pointer_t<X_KEVENT> event_ptr,
+diff --git a/src/xenia/kernel/xsocket.cc b/src/xenia/kernel/xsocket.cc
+index ef7ba015e..cf74809f9 100644
+--- a/src/xenia/kernel/xsocket.cc
++++ b/src/xenia/kernel/xsocket.cc
+@@ -1127,6 +1127,10 @@ X_STATUS XSocket::Connect(N_XSOCKADDR* name, int name_len) {
+   if (!tcp_socket_ && !udp_socket_ && !acceptor_) {
+     return X_STATUS_INVALID_HANDLE;
+   }
++  if (!xam::XNetEnabled() && !asio::ip::address_v4(address).is_loopback()) {
++    last_error_ = 10051;  // WSAENETUNREACH
 +    return X_STATUS_UNSUCCESSFUL;
 +  }
-   af_ = af;
-   type_ = type;
-   proto_ = proto;
+ 
+   if (UsesXNet()) {
+     if (!xnet_port_ && BindXNet(0, 0) != X_STATUS_SUCCESS) {
+@@ -1282,6 +1286,11 @@ X_STATUS XSocket::Bind(N_XSOCKADDR_IN* name, int name_len) {
+ 
+   asio::ip::address_v4 addr(name->sin_addr);
+   uint16_t port = name->sin_port;
++  // With the network off, a title's sockets stay on this computer: the host
++  // doesn't listen on its network interfaces (nor asks the firewall to).
++  if (!xam::XNetEnabled()) {
++    addr = asio::ip::address_v4::loopback();
++  }
+ 
+   // Reject duplicate active binds (Xbox 360 behaviour).  SO_REUSEADDR is set
+   // on stream sockets for TIME_WAIT reclaiming but games expect a second bind
+@@ -1636,6 +1645,11 @@ int XSocket::SendTo(uint8_t* buf, uint32_t buf_len, uint32_t flags,
+   size_t bytes_sent = 0;
+ 
+   if (udp_socket_) {
++    if (to && !xam::XNetEnabled() &&
++        !asio::ip::address_v4(to->sin_addr).is_loopback()) {
++      // Datagrams to the network are lost with the network off.
++      return static_cast<int>(buf_len);
++    }
+     if (to) {
+       asio::ip::address_v4 addr(to->sin_addr);
+       uint16_t port = to->sin_port;
 diff --git a/src/xenia/lr/CMakeLists.txt b/src/xenia/lr/CMakeLists.txt
 new file mode 100644
 index 000000000..5dabf0f51
