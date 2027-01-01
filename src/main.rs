@@ -16,8 +16,10 @@ mod libretro;
 mod logger;
 mod pack;
 mod paths;
+mod pixel_aa;
 mod scrape;
 mod xbox_content;
+mod edge;
 mod systems;
 mod ui;
 
@@ -86,6 +88,19 @@ fn main() {
             }
             if let Err(e) = app::run(app::Mode::Bench(roms, app::BenchOpts { max_seconds: max })) {
                 eprintln!("{e:#}");
+            }
+        }
+        Some("--teste-pixel-aa") => {
+            attach_console();
+            logger::init(false, false);
+            crash::install();
+            let refs = args.get(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("tests/pixel_aa"));
+            let out = args.get(2).map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("fliperama-pixel-aa"));
+            if let Err(e) = app::run(app::Mode::PixelAaCheck(refs, out)) {
+                eprintln!("{e:#}");
+            }
+            if !app::PIXEL_AA_CHECK_OK.load(std::sync::atomic::Ordering::SeqCst) {
+                std::process::exit(1);
             }
         }
         Some("--shot") => {

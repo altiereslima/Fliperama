@@ -51,14 +51,19 @@ pub enum SettingsResult {
 
 pub struct SettingsState {
     sel: usize,
+    edge: Option<super::edge::Menu>,
 }
 
 impl SettingsState {
     pub fn new() -> SettingsState {
-        SettingsState { sel: 0 }
+        SettingsState { sel: 0, edge: None }
     }
 
     pub fn frame(&mut self, p: &egui::Painter, m: &Metrics, cfg: &mut Config, navs: &[Nav]) -> SettingsResult {
+        if let Some(menu) = &mut self.edge {
+            if !menu.frame(p, m, navs) { self.edge = None; }
+            return SettingsResult::None;
+        }
         use Row::*;
         let n = ROWS.len();
         let mut res = SettingsResult::None;
@@ -88,6 +93,10 @@ impl SettingsState {
                             cfg.vsync = !cfg.vsync;
                             true
                         }
+                        ShaderNotice => {
+                            cfg.show_shader_notice = !cfg.show_shader_notice;
+                            true
+                        }
                         Fps => {
                             cfg.show_fps = !cfg.show_fps;
                             true
@@ -103,6 +112,10 @@ impl SettingsState {
                         Sound => {
                             cfg.muted = !cfg.muted;
                             true
+                        }
+                        Edge => {
+                            if *nav == Nav::Accept { self.edge = Some(super::edge::Menu::new(false)); }
+                            false
                         }
                         Controls => false,
                         Language => {
@@ -150,10 +163,12 @@ impl SettingsState {
                 Scaling_ => (IC_TV, tr("Escala da imagem"), Some(cfg.scaling.label().to_string())),
                 Retro => (IC_TV, tr("Fundo retrô no menu"), Some(onoff(cfg.retro_ui).into())),
                 Vsync => (IC_SYNC, tr("Sincronia vertical (VSync)"), Some(onoff(cfg.vsync).into())),
+                ShaderNotice => (IC_INFO, tr("Aviso de shaders"), Some(onoff(cfg.show_shader_notice).into())),
                 Fps => (IC_INFO, tr("Mostrar FPS"), Some(onoff(cfg.show_fps).into())),
-                Fullscreen => (IC_TV, tr("Modo de exibição"), Some(tr(if cfg.fullscreen { "Tela cheia" } else { "Janela" }).into())),
+                Fullscreen => (IC_TV, tr("Tela cheia ou janela"), Some(tr(if cfg.fullscreen { "Tela cheia" } else { "Janela" }).into())),
                 Volume => (IC_VOLUME, tr("Volume"), Some(format!("{:.0}%", cfg.volume * 100.0))),
                 Sound => (IC_VOLUME, tr("Som"), Some(if cfg.muted { tr("Mudo").into() } else { tr("Ligado").into() })),
+                Edge => (IC_GAME, "Xbox 360", Some("Xenia Edge".into())),
                 Controls => (IC_GAME, tr("Controles"), None),
                 Language => (IC_INFO, tr("Idioma"), Some(cfg.language.label().to_string())),
                 Folders => (IC_LIBRARY, tr("Pastas de jogos"), None),
@@ -170,13 +185,15 @@ impl SettingsState {
         if panel.width() > m.px(300.0) {
             glass(p, m, panel);
             let text: String = match ROWS[self.sel] {
-                Filter_ => tr("Nítido mantém os pixels definidos. Suave interpola. CRT imita as linhas de uma TV de tubo. LCD imita a tela de um portátil. Também dá para mudar durante o jogo.").into(),
+                Filter_ => tr("Nítido mantém os pixels definidos. Suave interpola. CRT imita as linhas de uma TV de tubo. LCD imita a tela de um portátil. Pixel AA suaviza o serrilhado das bordas sem borrar os pixels. Também dá para mudar durante o jogo.").into(),
                 Scaling_ => tr("Proporção original ocupa o máximo da tela sem distorcer. Escala inteira deixa todos os pixels do mesmo tamanho. Esticar ocupa a tela toda.").into(),
                 Retro => tr("Mosaico de consoles em pixel art passando devagar no fundo e linhas de varredura de TV de tubo.").into(),
                 Vsync => tr("Sincroniza com a taxa da tela para movimento sem tremores. Desligue apenas se a tela tiver uma taxa muito diferente da do console.").into(),
+                ShaderNotice => tr("Mostra uma mensagem enquanto o Xbox 360 carrega ou compila shaders.").into(),
                 Fps => tr("Mostra a taxa de quadros no canto da tela durante o jogo.").into(),
-                Fullscreen => tr("Alterna entre tela cheia e janela (atalho: F11).").into(),
+                Fullscreen => tr("Pressione A ou use as setas para alternar entre tela cheia e janela. A escolha fica salva.").into(),
                 Volume | Sound => tr("Volume geral do áudio dos jogos.").into(),
+                Edge => tr("Gerencie os perfis, o idioma e todas as opções do Xenia Edge.").into(),
                 Controls => tr("Os botões são ajustados por sistema, com o jogo aberto: aperte Select+Start (ou Esc) durante o jogo e escolha Controles. Lá aparece o desenho do controle, e cada botão pode fazer qualquer função do console.").into(),
                 Language => tr("Use o idioma do Windows ou selecione um idioma para o Fliperama.").into(),
                 Folders => tr("Escolha as pastas onde ficam os jogos de cada sistema, ou a pasta raiz no padrão Batocera (roms/megadrive, roms/snes…).").into(),
@@ -201,11 +218,13 @@ enum Row {
     Scaling_,
     Retro,
     Vsync,
+    ShaderNotice,
     Fps,
     Fullscreen,
     Volume,
     Sound,
     Controls,
+    Edge,
     Language,
     Folders,
     Rescan,
@@ -214,7 +233,7 @@ enum Row {
 }
 
 /// Ordem das linhas: imagem, desempenho, áudio, biblioteca, sobre.
-const ROWS: [Row; 14] = [Row::Filter_, Row::Scaling_, Row::Retro, Row::Vsync, Row::Fps, Row::Fullscreen, Row::Volume, Row::Sound, Row::Controls, Row::Language, Row::Folders, Row::Rescan, Row::Scrape, Row::About];
+const ROWS: [Row; 16] = [Row::Fullscreen, Row::Filter_, Row::Scaling_, Row::Retro, Row::Vsync, Row::Fps, Row::Volume, Row::Sound, Row::Language, Row::Edge, Row::ShaderNotice, Row::Controls, Row::Folders, Row::Rescan, Row::Scrape, Row::About];
 
 // ---------------------------------------------------------------------------
 // Pastas de jogos

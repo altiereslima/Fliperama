@@ -16,6 +16,8 @@ pub enum Filter {
     Crt,
     /// Grade de LCD (portáteis).
     Lcd,
+    /// Rede Theme HD (2x reduzido de volta) + Pixel AA, do Theme Hospital.
+    PixelAa,
     /// Filtros descontinuados usam o padrão sem invalidar as demais preferências.
     #[default]
     #[serde(other)]
@@ -23,13 +25,14 @@ pub enum Filter {
 }
 
 impl Filter {
-    pub const ALL: [Filter; 4] = [Filter::Nitido, Filter::Suave, Filter::Crt, Filter::Lcd];
+    pub const ALL: [Filter; 5] = [Filter::Nitido, Filter::Suave, Filter::Crt, Filter::Lcd, Filter::PixelAa];
     pub fn label(self) -> &'static str {
         match self {
             Filter::Nitido => "Nítido",
             Filter::Suave => "Suave",
             Filter::Crt => "CRT",
             Filter::Lcd => "LCD",
+            Filter::PixelAa => "Pixel AA",
         }
     }
 }
@@ -171,9 +174,15 @@ pub struct Video {
     pub last_target_size: [u32; 2],
     /// Framebuffer de destino (None = tela). Usado pelo modo de captura oculto.
     pub target_fbo: Option<glow::Framebuffer>,
+    /// Conta os quadros entregues pelo núcleo: o Pixel AA só roda a rede de
+    /// novo quando chega um quadro novo.
+    pub frame_serial: u64,
+    /// O filtro Pixel AA, criado no primeiro quadro em que é usado.
+    pub pixel_aa: Option<crate::pixel_aa::PixelAa>,
+    pixel_aa_failed: bool,
 }
 
-const VS: &str = r#"#version 330 core
+pub const VS: &str = r#"#version 330 core
 out vec2 v_uv;
 uniform vec2 u_uvscale;
 uniform int u_flip;
@@ -321,6 +330,9 @@ impl Video {
                 last_rect: (0, 0, 0, 0),
                 last_target_size: [0, 0],
                 target_fbo: None,
+                frame_serial: 0,
+                pixel_aa: None,
+                pixel_aa_failed: false,
             }
         }
     }
@@ -398,6 +410,7 @@ impl Video {
         self.frame_w = w;
         self.frame_h = h;
         self.source = Some(source);
+        self.frame_serial += 1;
     }
 
     /// Cria (ou recria) o FBO onde núcleos OpenGL desenham.
@@ -465,6 +478,7 @@ impl Video {
         }
         self.frame_w = w;
         self.frame_h = h;
+        self.frame_serial += 1;
         self.source = Some(FrameSource::OpenGl {
             pixel_format: "GL_RGBA8",
             allocation: [hw.w, hw.h],
@@ -586,6 +600,12 @@ impl Video {
         let (x, y, w, h) = self.compute_rect(vw, vh);
         self.last_rect = (x, y, w, h);
         self.last_target_size = [vw, vh];
+        let (ow, oh) = if self.rotation % 2 == 1 { (h, w) } else { (w, h) };
+        if self.filter == Filter::PixelAa && self.draw_pixel_aa(tex, flip, (x, y, w, h), (ow, oh)) {
+            self.gl.viewport(0, 0, vw as i32, vh as i32);
+            return;
+        }
+        let gl = &self.gl;
         gl.viewport(x, y, w, h);
         gl.use_program(Some(self.program));
         gl.bind_vertex_array(Some(self.vao));
@@ -602,14 +622,14 @@ impl Video {
         gl.uniform_1_i32(self.u_flip.as_ref(), flip as i32);
         gl.uniform_1_i32(self.u_rot.as_ref(), (self.rotation % 4) as i32);
         gl.uniform_2_f32(self.u_texsize.as_ref(), tw as f32, th as f32);
-        let (ow, oh) = if self.rotation % 2 == 1 { (h, w) } else { (w, h) };
         gl.uniform_2_f32(self.u_outsize.as_ref(), ow as f32, oh as f32);
         // Uma divisão aproximada no shader podia arredondar um múltiplo exato para a faixa anterior.
         let sharp_x = (ow as u32 / self.frame_w).max(1);
         let sharp_y = (oh as u32 / self.frame_h).max(1);
         gl.uniform_2_f32(self.u_sharp_scale.as_ref(), sharp_x as f32, sharp_y as f32);
         let mode = match self.filter {
-            Filter::Nitido => 0,
+            // Pixel AA sem o seu shader (o driver recusou) fica como Nítido.
+            Filter::Nitido | Filter::PixelAa => 0,
             Filter::Suave => 1,
             Filter::Crt => 2,
             Filter::Lcd => 3,
@@ -619,6 +639,35 @@ impl Video {
         gl.bind_vertex_array(None);
         gl.use_program(None);
         gl.viewport(0, 0, vw as i32, vh as i32);
+    }
+
+    /// O Pixel AA no retângulo `rect`: a rede quando cabe, depois o shader.
+    /// Falso se o shader não existe neste driver (fica o Nítido).
+    unsafe fn draw_pixel_aa(&mut self, tex: glow::Texture, flip: bool, (x, y, w, h): (i32, i32, i32, i32), (ow, oh): (i32, i32)) -> bool {
+        if self.pixel_aa.is_none() && !self.pixel_aa_failed {
+            match crate::pixel_aa::PixelAa::new(self.gl.clone(), VS) {
+                Ok(p) => self.pixel_aa = Some(p),
+                Err(e) => {
+                    log::warn!("Pixel AA indisponível: {e}");
+                    self.pixel_aa_failed = true;
+                }
+            }
+        }
+        let Some(pa) = self.pixel_aa.as_mut() else { return false };
+        let src = crate::pixel_aa::Source { tex, w: self.frame_w, h: self.frame_h, bottom_left: flip };
+        // A rede roda antes do desenho, fora do viewport.
+        let picture = match pa.reduced(src, self.frame_serial) {
+            Some(small) => crate::pixel_aa::Source { tex: small, w: self.frame_w, h: self.frame_h, bottom_left: false },
+            None => src,
+        };
+        let gl = &self.gl;
+        gl.bind_framebuffer(glow::FRAMEBUFFER, self.target_fbo);
+        gl.viewport(x, y, w, h);
+        gl.bind_vertex_array(Some(self.vao));
+        gl.bind_sampler(0, None);
+        pa.draw(picture, (ow as f32, oh as f32), self.rotation);
+        gl.bind_vertex_array(None);
+        true
     }
 
     /// Lê a textura que alimenta os filtros, antes do shader e da interface.
@@ -679,7 +728,7 @@ pub unsafe fn read_screen(gl: &glow::Context, target: Option<glow::Framebuffer>,
 }
 
 /// Lê o framebuffer de leitura sem herdar o stride ou os offsets de um núcleo.
-unsafe fn read_rgba(gl: &glow::Context, width: u32, height: u32, flip: bool) -> Option<Vec<u8>> {
+pub(crate) unsafe fn read_rgba(gl: &glow::Context, width: u32, height: u32, flip: bool) -> Option<Vec<u8>> {
     let len = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
     let (w, h) = (i32::try_from(width).ok()?, i32::try_from(height).ok()?);
     if w == 0 || h == 0 || len > isize::MAX as usize {

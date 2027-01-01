@@ -25,6 +25,7 @@ pub struct Config {
     pub fullscreen: bool,
     pub vsync: bool,
     pub show_fps: bool,
+    pub show_shader_notice: bool,
     pub language: crate::i18n::LanguageChoice,
     /// Fundo retrô no menu (mosaico de consoles + linhas de varredura).
     pub retro_ui: bool,
@@ -73,6 +74,7 @@ impl Default for Config {
             fullscreen: true,
             vsync: true,
             show_fps: false,
+            show_shader_notice: true,
             language: crate::i18n::LanguageChoice::System,
             retro_ui: true,
             recents: Vec::new(),
@@ -205,6 +207,7 @@ megadrive = "Suave"
 "#;
         let config: Config = toml::from_str(stored).unwrap();
         assert!(config.show_fps);
+        assert!(config.show_shader_notice);
         assert_eq!(config.capture_resolution, crate::capture::Resolution::Native);
         assert_eq!(config.filter, Filter::Nitido);
         assert_eq!(config.filter_for("nes"), Filter::Nitido);

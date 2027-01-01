@@ -177,29 +177,36 @@ impl PatchFile {
         Ok(())
     }
 
-    pub fn list_for(title: u32) -> Vec<Self> {
-        let mut files: Vec<_> = fs::read_dir(storage().join("patches"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| {
+    pub fn list_for(title: u32, game: &Path) -> Vec<Self> {
+        let mut dirs = vec![storage().join("patches")];
+        if let Some(parent) = game.parent() {
+            dirs.push(parent.to_owned());
+            dirs.push(parent.join("patches"));
+        }
+        Self::from_dirs(title, &dirs)
+    }
+
+    fn from_dirs(title: u32, dirs: &[PathBuf]) -> Vec<Self> {
+        let mut files = std::collections::BTreeMap::new();
+        for dir in dirs {
+            for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
                 let name = entry.file_name();
-                if name
-                    .to_string_lossy()
-                    .get(..8)
-                    .and_then(|id| u32::from_str_radix(id, 16).ok())
-                    != Some(title)
-                    || !patch_name(&name)
+                if !patch_name(&name)
+                    || !name
+                        .to_string_lossy()
+                        .get(..8)
+                        .is_some_and(|id| u32::from_str_radix(id, 16).is_ok())
                 {
-                    return None;
+                    continue;
                 }
-                Self::read(&entry.path())
-                    .ok()
-                    .filter(|patch| patch.title == title)
-            })
-            .collect();
-        files.sort_by(|a, b| a.path.cmp(&b.path));
-        files
+                if let Ok(patch) = Self::read(&entry.path()) {
+                    if patch.title == title {
+                        files.insert(name.to_string_lossy().to_ascii_lowercase(), patch);
+                    }
+                }
+            }
+        }
+        files.into_values().collect()
     }
 
     pub fn groups(&self) -> impl Iterator<Item = (&str, &str, bool)> {
@@ -247,23 +254,6 @@ impl PatchFile {
     }
 }
 
-pub fn profile() -> String {
-    fs::read_to_string(storage().join("fliperama-profile.txt"))
-        .unwrap_or_default()
-        .trim()
-        .to_owned()
-}
-
-pub fn save_profile(name: &str) -> Result<()> {
-    if !valid_profile(name) {
-        bail!("{}", tr("Use até 15 caracteres e comece com uma letra."));
-    }
-    write_atomic(
-        &storage().join("fliperama-profile.txt"),
-        name.trim().as_bytes(),
-    )
-}
-
 pub fn valid_profile(name: &str) -> bool {
     let name = name.trim_end();
     name.len() <= 15
@@ -274,7 +264,7 @@ pub fn valid_profile(name: &str) -> bool {
         && !name.contains("  ")
 }
 
-fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     let file = path.with_extension("tmp");
     fs::create_dir_all(path.parent().unwrap())?;
     fs::write(&file, data)?;
@@ -283,4 +273,34 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
         return Err(error.into());
     }
     Ok(())
+}
+
+#[test]
+fn sidecars_prefer_local_patches_and_check_title() {
+    let root = std::env::temp_dir().join(format!("edge-patches-{}", std::process::id()));
+    let dirs = [root.join("global"), root.join("patches")];
+    for dir in &dirs {
+        fs::create_dir_all(dir).unwrap();
+        for id in ["12345678", "ABCD1234"] {
+            fs::write(
+                dir.join(format!("{id}.patch.toml")),
+                format!(
+                    r#"
+title_id = "{id}"
+title_name = "Test"
+hash = "01"
+[[patch]]
+name = "Test"
+is_enabled = true
+"#
+                ),
+            )
+            .unwrap();
+        }
+    }
+    let patches = PatchFile::from_dirs(0x12345678, &dirs);
+    assert_eq!(patches.len(), 1);
+    assert_eq!(patches[0].path, dirs[1].join("12345678.patch.toml"));
+    assert!(patches[0].groups().next().unwrap().2);
+    fs::remove_dir_all(root).unwrap();
 }

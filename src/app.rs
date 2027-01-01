@@ -33,7 +33,13 @@ pub enum Mode {
     Bench(Vec<PathBuf>, BenchOpts),
     /// Captura oculta da interface (verificação visual): pasta de saída + roteiro.
     Shot(PathBuf, Vec<String>),
+    /// Prova do filtro Pixel AA contra as referências do Theme Hospital, numa
+    /// janela oculta: pasta das referências + pasta de saída.
+    PixelAaCheck(PathBuf, PathBuf),
 }
+
+/// Resultado do `--teste-pixel-aa` (verdadeiro se tudo bateu).
+pub static PIXEL_AA_CHECK_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Roteiro de captura: `nav:Down`, `pad:Start`, `wait:N`, `shot:nome`, `raw:nome`, `native:nome`,
 /// `launch:caminho`, `run:N`, `fps`.
@@ -130,7 +136,7 @@ impl App {
     pub fn new(mode: Mode) -> App {
         let mut config = Config::load();
         crate::i18n::set_language(config.language);
-        config.read_only = matches!(mode, Mode::Shot(..) | Mode::Bench(..));
+        config.read_only = matches!(mode, Mode::Shot(..) | Mode::Bench(..) | Mode::PixelAaCheck(..));
         if !config.read_only {
             crate::paths::create_roms_folders();
         }
@@ -195,7 +201,7 @@ impl App {
     }
 
     fn is_bench(&self) -> bool {
-        matches!(self.mode, Mode::Bench(..) | Mode::Shot(..))
+        matches!(self.mode, Mode::Bench(..) | Mode::Shot(..) | Mode::PixelAaCheck(..))
     }
 
     fn create_window(&mut self, el: &ActiveEventLoop) -> Result<()> {
@@ -282,8 +288,10 @@ impl App {
         if let Some(g) = &mut self.gl {
             if g.swap != n {
                 let si = if n == 0 { SwapInterval::DontWait } else { SwapInterval::Wait(NonZeroU32::new(n).unwrap()) };
-                let _ = g.ctx.surface.set_swap_interval(&g.ctx.main, si);
-                g.swap = n;
+                match g.ctx.surface.set_swap_interval(&g.ctx.main, si) {
+                    Ok(()) => g.swap = n,
+                    Err(e) => log::warn!("VSync ({n}): {e}"),
+                }
             }
         }
     }
@@ -328,6 +336,9 @@ impl App {
             a
         };
         let display = gls.display.clone();
+        if det.core == "xbox360" {
+            crate::edge::Config::open()?.prepare()?;
+        }
         let params = LoadParams {
             core_path,
             core_name: det.core,
@@ -376,13 +387,12 @@ impl App {
         Ok(())
     }
 
-    /// Usa VSync quando a tela pode acompanhar a cadência do núcleo.
+    /// Mantém a apresentação sincronizada mesmo com taxas não múltiplas.
     fn update_pacing(&mut self) {
         let Some(s) = &self.session else { return };
         let fps = s.rt.fps() as f32;
         let hz = self.refresh_hz.max(30.0);
-        let k = (hz / fps).round().max(1.0);
-        let swap = if self.config.vsync && ((hz / k) - fps).abs() / fps < 0.02 { k as u32 } else { 0 };
+        let swap = presentation_interval(self.config.vsync, hz, fps);
         self.set_swap(swap);
         log::info!("ritmo: tela {hz:.2} Hz, núcleo {fps:.3} fps -> swap interval {swap}");
     }
@@ -824,7 +834,9 @@ impl App {
             ui::Action::Quit => self.quit = true,
             ui::Action::SaveConfig => self.config.save(),
             ui::Action::ToggleFullscreen => {
-                if let Some(g) = &self.gl {
+                if self.shot.is_some() {
+                    self.config.fullscreen = !self.config.fullscreen;
+                } else if let Some(g) = &self.gl {
                     let fs = g.window.fullscreen().is_some();
                     g.window.set_fullscreen(if fs { None } else { Some(Fullscreen::Borderless(None)) });
                     self.config.fullscreen = !fs;
@@ -834,6 +846,23 @@ impl App {
             ui::Action::Repace => self.update_pacing(),
         }
     }
+}
+
+fn presentation_interval(vsync: bool, hz: f32, fps: f32) -> u32 {
+    if !vsync {
+        return 0;
+    }
+    let k = (hz / fps).round().max(1.0);
+    if ((hz / k) - fps).abs() / fps < 0.02 { k as u32 } else { 1 }
+}
+
+#[test]
+fn vsync_keeps_non_multiple_refresh_rates_synchronized() {
+    assert!(crate::config::Config::default().vsync);
+    assert_eq!(presentation_interval(true, 120., 60.), 2);
+    assert_eq!(presentation_interval(true, 144., 60.), 1);
+    assert_eq!(presentation_interval(true, 60., 50.), 1);
+    assert_eq!(presentation_interval(false, 60., 60.), 0);
 }
 
 pub struct BenchResult {
@@ -878,7 +907,7 @@ fn open_native_core_config(det: &Detection) -> std::io::Result<()> {
             path
         }
         "xbox360" => {
-            let path = root.join("xbox360").join("xenia-canary.config.toml");
+            let path = root.join("xbox360").join("xenia-edge.config.toml");
             std::fs::metadata(&path)?;
             path
         }
@@ -959,6 +988,17 @@ impl ApplicationHandler for App {
             }
             Mode::Launcher => {
                 self.ui = Some(ui::Ui::new(&self.config, false));
+            }
+            Mode::PixelAaCheck(refs, out) => {
+                if let Some(g) = &self.gl {
+                    match crate::pixel_aa::check::run(&g.gl, &refs, &out) {
+                        Ok(ok) => PIXEL_AA_CHECK_OK.store(ok, std::sync::atomic::Ordering::SeqCst),
+                        Err(e) => eprintln!("ERRO: {e}"),
+                    }
+                }
+                self.bench_done = true;
+                el.exit();
+                return;
             }
             Mode::Shot(dir, script) => {
                 let _ = std::fs::create_dir_all(&dir);

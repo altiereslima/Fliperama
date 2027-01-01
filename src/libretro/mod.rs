@@ -98,6 +98,7 @@ pub struct Runtime {
     fns: CoreFns,
     _lib: Library,
     frontend_pause: Option<unsafe extern "C" fn(bool)>,
+    shader_busy: Option<unsafe extern "C" fn() -> bool>,
     pub core_name: &'static str,
     pub system: System,
     pub library_name: String,
@@ -794,12 +795,15 @@ impl Runtime {
             }
             let title = crate::paths::safe_name(&det.title());
             let sram_path = p.save_dir.join(format!("{title}.srm"));
+            let shader_busy = lib.get::<unsafe extern "C" fn() -> bool>(b"fliperama_xbox360_shader_busy\0")
+                .ok().map(|symbol| *symbol);
             let frontend_pause = lib.get::<unsafe extern "C" fn(bool)>(b"fliperama_xbox360_set_paused\0")
                 .ok().map(|symbol| *symbol);
             let mut boxed = Box::new(Runtime {
                 fns,
                 _lib: lib,
                 frontend_pause,
+                shader_busy,
                 core_name: p.core_name,
                 system: det.system,
                 library_name: String::new(),
@@ -937,6 +941,10 @@ impl Runtime {
     }
 
     /// Roda um quadro de emulação.
+    pub fn shader_busy(&self) -> bool {
+        self.shader_busy.is_some_and(|busy| unsafe { busy() })
+    }
+
     pub fn set_frontend_paused(&self, paused: bool) {
         if let Some(callback) = self.frontend_pause {
             unsafe { callback(paused) };
