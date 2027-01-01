@@ -290,6 +290,7 @@ REVIEWS = {
 
     "n64": "https://www.nintendo.com/en-gb/Hardware/Nintendo-History/Nintendo-64/Nintendo-64-625959.html",
     "xbox": "https://nostarch.com/download/samples/GameConsole2nd_samplechapter.pdf#page=23",
+    "xbox360": "imagem de referência do controle com fio/sem fio do Xbox 360, enviada para o projeto em 2027-01-01",
     "amigacd32": "https://commons.wikimedia.org/wiki/File:Amiga-CD32-Controller-Flat.jpg",
 }
 
@@ -361,6 +362,21 @@ def from_reference(model):
                legend_xy=(995,704),font_size=12)
         hidden(292,37,105,"LT · ATRÁS","L2","Gatilho esquerdo (atrás)",(-78,0))
         hidden(609,37,105,"RT · ATRÁS","R2","Gatilho direito (atrás)",(78,0))
+    elif model == "xbox360":
+        dpad([(695,600),(695,800),(590,700),(800,700)],92,88)
+        button(410,349,262,262,"L3","Clique do analógico esquerdo",(-60,0),circle=True)
+        button(1275,697,254,254,"R3","Clique do analógico direito",(0,50),circle=True)
+        button(788,378,100,80,"Select","Back",(0,-30),circle=True)
+        button(1208,378,100,80,"Start","Start",(0,-30),circle=True)
+        for x,y,letter,key,tag in [
+            (1570,216,"Y","X",(42,-24)),(1419,364,"X","Y",(-6,-40)),
+            (1724,369,"B","A",(44,0)),(1571,518,"A","B",(0,40))
+        ]:
+            button(x,y,132,132,key,f"Botão {letter}",tag,circle=True)
+        button(498,48,170,56,"L","Botão LB",(-62,0))
+        button(1492,48,170,56,"R","Botão RB",(62,0))
+        hidden(298,30,105,"LT · ATRÁS","L2","Gatilho esquerdo (atrás)",(-78,0))
+        hidden(600,30,105,"RT · ATRÁS","R2","Gatilho direito (atrás)",(78,0))
     elif model == "amigacd32":
         dpad([(312,256),(277,446),(202,331),(389,370)],44,44)
         button(380,47,296,40,"L","Retroceder",(0,-35),legend="◀◀",legend_xy=(385,116),font_size=18)

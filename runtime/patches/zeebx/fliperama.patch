@@ -1,5 +1,5 @@
 diff --git a/frontends/libretro/src/lib.rs b/frontends/libretro/src/lib.rs
-index 06c392f..194770a 100644
+index 06c392f0..194770a1 100644
 --- a/frontends/libretro/src/lib.rs
 +++ b/frontends/libretro/src/lib.rs
 @@ -30,6 +30,9 @@ const API_VERSION: u32 = 1;
@@ -179,11 +179,82 @@ index 06c392f..194770a 100644
              if state.stopped {
                  state.frames_after_stop += 1;
                  // Two seconds of a still screen are enough to see the outcome and the log.
+diff --git a/src/audio/wav.rs b/src/audio/wav.rs
+index 79b32e21..f01c3bbc 100644
+--- a/src/audio/wav.rs
++++ b/src/audio/wav.rs
+@@ -433,6 +433,40 @@ fn layout(data: &[u8]) -> Result<WavLayout, WavError> {
+     Ok(layout)
+ }
+ 
++/// Quake reuses three fixed-size buffers for effects. Counting their silence padding as part
++/// of each effect keeps every channel busy for 6.19 seconds and prevents new shots from playing.
++pub(crate) fn trim_quake_effect_padding(data: &mut Vec<u8>) {
++    if data.len() != 68_524 {
++        return;
++    }
++    let Ok(WavLayout {
++        format: Some((FORMAT_PCM, 1, 11_025, 1, 8)),
++        data: Some((start, end)),
++        riff_end,
++    }) = layout(data)
++    else {
++        return;
++    };
++    if riff_end != data.len() || end - start != 68_272 {
++        return;
++    }
++
++    let samples = data[start..end]
++        .iter()
++        .rposition(|&sample| sample != 0x80)
++        .map_or(1, |last| last + 1);
++    if samples == end - start {
++        return;
++    }
++    data.truncate(start + samples);
++    if samples % 2 != 0 {
++        data.push(0);
++    }
++    let riff_size = (data.len() - 8) as u32;
++    data[4..8].copy_from_slice(&riff_size.to_le_bytes());
++    data[start - 4..start].copy_from_slice(&(samples as u32).to_le_bytes());
++}
++
+ pub fn parse(data: &[u8]) -> Result<Sound, WavError> {
+     // **The file ends where the RIFF says, not where the buffer ends.** Zeebo F.C. Super League
+     // builds each sound in a 500 KB scratch buffer and writes the size of the whole buffer into
+@@ -494,6 +528,25 @@ mod tests {
+         build_aligned(tag, channels, rate, bits, channels * bits / 8, data)
+     }
+ 
++    #[test]
++    fn quake_effects_end_before_the_fixed_buffer_padding() {
++        let mut pcm = vec![0x80; 68_272];
++        pcm[..5].copy_from_slice(&[0x87, 0x80, 0x80, 0x81, 0x7f]);
++        let mut effect = build(FORMAT_PCM, 1, 11_025, 8, &pcm);
++        effect.resize(68_524, 0x80);
++        effect[4..8].copy_from_slice(&(68_524u32 - 8).to_le_bytes());
++
++        trim_quake_effect_padding(&mut effect);
++        let decoded = parse(&effect).unwrap();
++        assert_eq!(decoded.frames(), 5);
++        assert_eq!(decoded.read(1), 0.0);
++        assert_eq!(decoded.read(4), -1.0 / 128.0);
++
++        let mut other = build(FORMAT_PCM, 1, 11_025, 8, &pcm[..64]);
++        trim_quake_effect_padding(&mut other);
++        assert_eq!(parse(&other).unwrap().frames(), 64);
++    }
++
+     /// The same thing, with the block alignment given separately — which is what ADPCM needs,
+     /// because there the block has no relation to the depth.
+     fn build_aligned(
 diff --git a/src/machine/gl.rs b/src/machine/gl.rs
-index 3b34ccd..b66f365 100644
+index 21e496db..e8d6a916 100644
 --- a/src/machine/gl.rs
 +++ b/src/machine/gl.rs
-@@ -1336,6 +1336,14 @@ impl<C: CpuBackend> Machine<C> {
+@@ -1341,6 +1341,14 @@ impl<C: CpuBackend> Machine<C> {
          self.gl.draw_to_fbo(fbo);
      }
  
@@ -198,8 +269,33 @@ index 3b34ccd..b66f365 100644
      /// The window painted on the borrowed context. See [`Rasterizer::resume_context`].
      pub fn resume_context(&mut self) {
          self.gl.resume_context();
+diff --git a/src/machine/media.rs b/src/machine/media.rs
+index 7195c924..20f3033d 100644
+--- a/src/machine/media.rs
++++ b/src/machine/media.rs
+@@ -436,7 +436,10 @@ impl<C: CpuBackend> Machine<C> {
+         if size == 0 {
+             return Ok(());
+         }
+-        let bytes = self.read_bytes(location, size)?;
++        let mut bytes = self.read_bytes(location, size)?;
++        if self.applet_class == QUAKE_APPLET {
++            crate::audio::wav::trim_quake_effect_padding(&mut bytes);
++        }
+         let payload = self.store_sound(bytes);
+         let should_play = match self.media.get_mut(&this) {
+             Some(state) => {
+@@ -1324,6 +1327,8 @@ impl<C: CpuBackend> Machine<C> {
+     }
+ }
+ 
++const QUAKE_APPLET: u32 = 0x0108_7a3c;
++
+ /// How long after a sound's end a `Play` on it still counts as the game looping it, in virtual
+ /// microseconds. The Z-Wheel takes 5 ms; a quarter of a second is past any event loop turn and
+ /// short of anybody choosing to hear the track again.
 diff --git a/src/session.rs b/src/session.rs
-index 1f758eb..ac4e121 100644
+index 3b1154ba..bfb917cc 100644
 --- a/src/session.rs
 +++ b/src/session.rs
 @@ -1073,11 +1073,19 @@ impl Session {
@@ -249,7 +345,7 @@ index 1f758eb..ac4e121 100644
      ///
      /// Whoever shares the context with the engine calls this once per frame, before the game
 diff --git a/src/video/gpu.rs b/src/video/gpu.rs
-index 092107d..413d6cc 100644
+index 6897013e..91c1617e 100644
 --- a/src/video/gpu.rs
 +++ b/src/video/gpu.rs
 @@ -692,6 +692,7 @@ pub struct GpuState {
@@ -268,29 +364,148 @@ index 092107d..413d6cc 100644
              mirror: std::cell::Cell::new(Mirror::default()),
              state_sends: std::cell::Cell::new(0),
              state_savings: std::cell::Cell::new(0),
-@@ -1494,8 +1496,8 @@ impl GpuState {
-         let Some(dest) = self.frame.as_ref().filter(|_| !self.gpu.is_dead()) else {
+@@ -885,7 +887,7 @@ impl GpuState {
+ 
+     /// The framebuffer being drawn into **now**.
+     ///
+-    /// When the frontend provides a framebuffer, that is the target — not ours. This method exists
++    /// Native-size surfaces can draw directly into the frontend's framebuffer. This method exists
+     /// because the choice was written in two places, and the two disagreed: the path that creates
+     /// the destination respected the frontend's framebuffer, and the short path (destination
+     /// already ready, unchanged) rebound ours. Since the short one is what runs on every frame
+@@ -893,14 +895,20 @@ impl GpuState {
+     /// black screen — and the GPU worked just as hard. The symptom was exactly that: **GPU busy and
+     /// nothing on screen**.
+     fn draw_target(&self) -> Option<glow::Framebuffer> {
+-        match self.external_fbo {
+-            // `0` is the framebuffer already bound; the frontend is the one in charge of it.
+-            Some(0) => None,
+-            Some(id) => std::num::NonZeroU32::new(id).map(glow::NativeFramebuffer),
+-            None => self.frame.as_ref().map(Destination::drawing),
++        if self.draws_directly_to_frontend() {
++            self.external_fbo
++                .and_then(std::num::NonZeroU32::new)
++                .map(glow::NativeFramebuffer)
++        } else {
++            self.frame.as_ref().map(Destination::drawing)
+         }
+     }
+ 
++    fn draws_directly_to_frontend(&self) -> bool {
++        self.external_fbo.is_some()
++            && (!self.blit_reliable || (self.scale == 1 && !self.state.stretched_surface()))
++    }
++
+     fn dest(&mut self) {
+         let measured = self.state.frame_size();
+         let (scale, samples, extra) = (self.scale, self.samples, self.extra());
+@@ -1104,7 +1112,7 @@ impl GpuState {
+     /// game's `glReadPixels` keeps reading the live destination, which is the back, as on the
+     /// device.
+     fn protect_front(&mut self) {
+-        if !self.swapped || self.external_fbo.is_some() || self.gpu.is_dead() {
++        if !self.swapped || self.draws_directly_to_frontend() || self.gpu.is_dead() {
              return;
-         };
--        // Libretro's framebuffer has the advertised size. Resolve supersampling
--        // over the whole native frame, or expand a surface explicitly scaled by EGL.
+         }
+         self.swapped = false;
+@@ -1458,12 +1466,12 @@ impl GpuState {
+     /// the scene lives in the multisample framebuffer until the `resolve`. Before the deferred
+     /// readback, reading the frame at every swap resolved it along the way; with the deferred
+     /// readback, whoever presents through the GPU never reads, and the texture stayed as it was —
+-    /// black with antialias on, while `zeebx session`, which reads, came out right. The frontend's
+-    /// framebuffer does not go through here: there the frontend is the one presenting. `resolve`
++    /// black with antialias on, while `zeebx session`, which reads, came out right. Frames drawn
++    /// directly into the frontend's framebuffer skip this step. `resolve`
+     /// leaves the destination bound, and the presenter's context goes back to the state it
+     /// expects.
+     fn swap(&mut self) {
+-        if self.external_fbo.is_some() {
++        if self.draws_directly_to_frontend() {
+             return;
+         }
+         self.flush();
+@@ -1472,6 +1480,9 @@ impl GpuState {
+             self.resolve();
+             self.hand_back_context();
+         }
++        if let Some(frontend) = self.external_fbo {
++            self.present_to_frontend(frontend);
++        }
+         // The destination is now the presented frame; the front, if there was one, is stale. See
+         // [`GpuState::protect_front`]. And what the screen shows moved from the front to the
+         // destination, even with no new drawing since the last readback: the next one must reread.
+@@ -1481,6 +1492,44 @@ impl GpuState {
+         }
+     }
+ 
++    fn present_to_frontend(&self, frontend: u32) {
++        let Some(dest) = self.frame.as_ref().filter(|_| !self.gpu.is_dead()) else {
++            return;
++        };
 +        // Preserve the render resolution when the frontend accepts a larger framebuffer.
 +        // With a native-size target, resolve supersampling into the advertised rectangle.
-         let (fw, fh) = dest.measured;
-         let (source_w, source_h) = if self.state.stretched_surface() {
-             self.state.surface()
-@@ -1519,8 +1521,8 @@ impl GpuState {
-                 height as i32,
-                 0,
-                 0,
--                fw as i32,
--                fh as i32,
++        let (fw, fh) = dest.measured;
++        let (source_w, source_h) = if self.state.stretched_surface() {
++            self.state.surface()
++        } else {
++            (fw, fh)
++        };
++        let left = dest.extra * dest.scale;
++        let right = left + source_w.min(fw) * dest.scale;
++        let height = source_h.min(fh) * dest.scale;
++        let target = std::num::NonZeroU32::new(frontend).map(glow::NativeFramebuffer);
++        let gl = &self.gl;
++        unsafe {
++            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(dest.fbo));
++            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, target);
++            gl.disable(glow::SCISSOR_TEST);
++            self.forget_scissor();
++            gl.blit_framebuffer(
++                left as i32,
++                0,
++                right as i32,
++                height as i32,
++                0,
++                0,
 +                (fw * self.frontend_scale) as i32,
 +                (fh * self.frontend_scale) as i32,
-                 glow::COLOR_BUFFER_BIT,
-                 glow::LINEAR,
-             );
-@@ -3068,12 +3070,13 @@ impl Rasterizer for GpuState {
++                glow::COLOR_BUFFER_BIT,
++                glow::LINEAR,
++            );
++            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(dest.drawing()));
++        }
++    }
++
+     /// Counts the frame and, every [`FRAMES_PER_REPORT`], writes to the log what the GPU holds and
+     /// received. See [`Stats`].
+     fn end_frame(&mut self) {
+@@ -1920,10 +1969,11 @@ impl GpuState {
+     /// [`GpuState::protect_front`].
+     fn bind_for_read(&mut self, presented: bool) {
+         self.dest();
+-        let from_front = presented && self.front_valid && self.external_fbo.is_none();
++        let direct = self.draws_directly_to_frontend();
++        let from_front = presented && self.front_valid && !direct;
+         // The frontend's framebuffer does not go through our resolve. On the internal path,
+         // resolve MSAA before reading — except for the front, which is already the resolved copy.
+-        if self.external_fbo.is_none() && !from_front {
++        if !direct && !from_front {
+             self.resolve();
+         }
+         let origin = match from_front {
+@@ -1932,10 +1982,7 @@ impl GpuState {
+         };
+         let extra = self.frame.as_ref().map_or(0, |d| d.extra) as i32;
+         if self.scale <= 1 && extra == 0 {
+-            let fbo = match self.external_fbo {
+-                Some(_) => self.draw_target(),
+-                None => origin,
+-            };
++            let fbo = if direct { self.draw_target() } else { origin };
+             unsafe { self.gl.bind_framebuffer(glow::FRAMEBUFFER, fbo) };
+             return;
+         }
+@@ -3051,12 +3098,13 @@ impl Rasterizer for GpuState {
          Some(color.0.get())
      }
  
@@ -305,7 +520,7 @@ index 092107d..413d6cc 100644
      }
  
      /// **The core's VAO must not stay bound when the frontend draws.** `e6a436e` stopped unbinding
-@@ -4045,6 +4048,10 @@ impl Rasterizer for GpuState {
+@@ -4028,6 +4076,10 @@ impl Rasterizer for GpuState {
          self.hand_back_context();
      }
  
@@ -317,10 +532,10 @@ index 092107d..413d6cc 100644
          // Without a reliable blit there is no downscaling of the big frame, and scaling is exactly
          // that: the larger drawing reduced before any read. Staying at 1x is the right answer.
 diff --git a/src/video/rasterizer.rs b/src/video/rasterizer.rs
-index 1d83df7..4b46dca 100644
+index f5c60b9c..cd90c0f6 100644
 --- a/src/video/rasterizer.rs
 +++ b/src/video/rasterizer.rs
-@@ -849,7 +849,11 @@ pub trait Rasterizer {
+@@ -867,7 +867,11 @@ pub trait Rasterizer {
      ///
      /// **In software there is nothing to do**: it draws in memory, and the frame goes out through
      /// the usual [`Self::frame_rgb565`]. That is what lets the same engine serve both paths.
@@ -333,7 +548,7 @@ index 1d83df7..4b46dca 100644
  
      /// The frame texture on the GPU, when it won't be read back by the CPU.
      ///
-@@ -917,6 +921,7 @@ pub trait Rasterizer {
+@@ -935,6 +939,7 @@ pub trait Rasterizer {
      /// sees 640×480: viewport, pixel reads and frame copies are converted. Only the GPU can do
      /// this; in software the cost would grow with the square of the factor, and it ignores it.
      fn set_scale(&mut self, _scale: usize) {}

@@ -135,7 +135,12 @@ fn list_model(system: System) -> &'static Model {
     let (slot, actions): (&_, &[(u32, &str)]) = match system {
         NeoGeoPocket | NeoGeoPocketColor => (&POCKET, &[(JOYPAD_B, "A"), (JOYPAD_A, "B"), (JOYPAD_START, "Option")]),
         PhilipsCdI => (&CDI, &[(JOYPAD_B, "Z"), (JOYPAD_A, "X"), (JOYPAD_X, "S"), (JOYPAD_Y, "A")]),
-        _ => (&DEFAULT, &[]),
+        // Sem ilustração: os botões do RetroPad; só ficam os que o núcleo informa, com o nome dele.
+        _ => (&DEFAULT, &[
+            (JOYPAD_B, "Botão B"), (JOYPAD_A, "Botão A"), (JOYPAD_Y, "Botão Y"), (JOYPAD_X, "Botão X"),
+            (JOYPAD_L, "L"), (JOYPAD_R, "R"), (JOYPAD_L2, "L2"), (JOYPAD_R2, "R2"),
+            (JOYPAD_L3, "L3"), (JOYPAD_R3, "R3"), (JOYPAD_SELECT, "Select"), (JOYPAD_START, "Start"),
+        ]),
     };
     slot.get_or_init(|| {
         let count = DIRECTIONS.len() + actions.len();
@@ -168,7 +173,7 @@ pub fn layout_for<'a>(system: System, id: &'static str, desc: &'a [(u32, String)
         {
             return None;
         }
-        let name = reported.filter(|name| uses_descriptors && !name.is_empty()).unwrap_or(&button.name);
+        let name = reported.filter(|name| (uses_descriptors || list) && !name.is_empty()).unwrap_or(&button.name);
         Some((button, name))
     }).collect();
     Layout { id, keyboard: model.keyboard, list, buttons }
